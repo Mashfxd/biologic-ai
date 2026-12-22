@@ -13,7 +13,6 @@ import {
 import { cn } from '@/lib/utils';
 import Card from '@/components/ui/Card';
 import {
-  SPECIES_LIST,
   getBreedsForSpecies,
   isAnimalReadyForMating,
 } from '@/lib/species-config.mjs';
@@ -109,7 +108,7 @@ export default function AnimalsPage() {
     setErrorMsg('');
     setFormData({
       name: animal.name,
-      species: animal.species,
+      species: 'Cuy',
       breed: animal.breed,
       birthDate: animal.birthDate ? animal.birthDate.split('T')[0] : '',
       gender: animal.gender || 'HEMBRA',
@@ -119,15 +118,6 @@ export default function AnimalsPage() {
       litterCode: animal.litterCode || '',
     });
     setShowModal(true);
-  };
-
-  const handleSpeciesChange = (nextSpecies) => {
-    const allowedBreeds = getBreedsForSpecies(nextSpecies).map((b) => b.value);
-    setFormData((prev) => ({
-      ...prev,
-      species: nextSpecies,
-      breed: allowedBreeds.includes(prev.breed) ? prev.breed : '',
-    }));
   };
 
   const handleDeleteClick = async (id, name) => {
@@ -563,17 +553,13 @@ export default function AnimalsPage() {
                     <label className="block text-xs font-bold text-slate-500 dark:text-slate-400 uppercase mb-1">
                       Especie
                     </label>
-                    <select
-                      className="w-full px-3 py-2 border border-slate-200 dark:border-slate-800 dark:bg-slate-900 rounded-lg outline-none focus:border-emerald-500"
-                      value={formData.species}
-                      onChange={(e) => handleSpeciesChange(e.target.value)}
-                    >
-                      {SPECIES_LIST.map((sp) => (
-                        <option key={sp} value={sp}>
-                          {sp}
-                        </option>
-                      ))}
-                    </select>
+                    <input
+                      type="text"
+                      value="Cuy"
+                      readOnly
+                      aria-readonly="true"
+                      className="w-full px-3 py-2 border border-slate-200 dark:border-slate-800 bg-slate-100 dark:bg-slate-900/60 text-slate-500 dark:text-slate-400 rounded-lg cursor-not-allowed font-semibold"
+                    />
                   </div>
                   <div>
                     <label className="block text-xs font-bold text-slate-500 dark:text-slate-400 uppercase mb-1">

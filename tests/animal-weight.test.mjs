@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { syncAnimalCurrentWeight } from '../lib/animal-weight.mjs';
 
-test('uses latest measurement for cached weight and syncs readyForMating', async () => {
+test('uses latest measurement for cached weight and syncs readyForMating for cuyes', async () => {
   let update;
   const tx = {
     growthLog: {
@@ -30,16 +30,16 @@ test('uses latest measurement for cached weight and syncs readyForMating', async
   });
 });
 
-test('marks readyForMating false for inactive animals or below species threshold', async () => {
+test('marks readyForMating false for inactive animals or below cuy threshold', async () => {
   let update;
   const tx = {
     growthLog: {
-      findFirst: async () => ({ weight: 1200 }),
+      findFirst: async () => ({ weight: 850 }),
     },
     animal: {
       findUnique: async () => ({
-        species: 'Conejo',
-        gender: 'HEMBRA',
+        species: 'Cuy',
+        gender: 'MACHO',
         status: 'HEALTHY',
       }),
       update: async (data) => {

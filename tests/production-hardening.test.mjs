@@ -6,20 +6,24 @@ import {
   formatCalendarDate,
 } from '../lib/dates.mjs';
 import {
+  SPECIES_LIST,
   isAnimalReadyForMating,
   calculateWeaningDate,
   getBreedsForSpecies,
 } from '../lib/species-config.mjs';
 import { createRateLimiter } from '../lib/rate-limit.mjs';
 import { generateRuleBasedAnalysis } from '../lib/geminiService.js';
-import { createUserSchema, updateUserSchema } from '../lib/validations.js';
+import {
+  animalSchema,
+  createUserSchema,
+  updateUserSchema,
+} from '../lib/validations.js';
 
 test('calendar date helpers stay stable in America/Lima without shifting days', () => {
   const normalized = toCalendarDateUTC('2026-11-05');
   assert.equal(normalized.toISOString(), '2026-11-05T00:00:00.000Z');
   assert.equal(formatCalendarDate(normalized), '05/11/2026');
 
-  // 2026-11-06T03:30:00Z is still 2026-11-05 22:30 in America/Lima (UTC-5)
   const lateLimaNight = new Date('2026-11-06T03:30:00.000Z');
   assert.equal(
     getTodayCalendarDateUTC('America/Lima', lateLimaNight).toISOString(),
@@ -27,36 +31,56 @@ test('calendar date helpers stay stable in America/Lima without shifting days', 
   );
 });
 
-test('species config applies species-specific breeds, mating weights, and weaning days', () => {
-  assert.ok(getBreedsForSpecies('Conejo').some((b) => b.value === 'Nueva Zelanda'));
-  assert.ok(getBreedsForSpecies('Gallina').some((b) => b.value === 'Hy-Line'));
+test('cuy-only config restricts species, applies 800g/900g mating weights, and 14-day weaning', () => {
+  assert.deepEqual(SPECIES_LIST, ['Cuy']);
+  assert.ok(getBreedsForSpecies().some((b) => b.value === 'Perú'));
+  assert.ok(getBreedsForSpecies().some((b) => b.value === 'Andina'));
 
   assert.equal(
-    isAnimalReadyForMating({ species: 'Cuy', gender: 'HEMBRA', currentWeight: 800, status: 'HEALTHY' }),
+    isAnimalReadyForMating({ gender: 'HEMBRA', currentWeight: 800, status: 'HEALTHY' }),
     true
   );
   assert.equal(
-    isAnimalReadyForMating({ species: 'Cuy', gender: 'HEMBRA', currentWeight: 950, status: 'SOLD' }),
+    isAnimalReadyForMating({ gender: 'HEMBRA', currentWeight: 799, status: 'HEALTHY' }),
     false
   );
   assert.equal(
-    isAnimalReadyForMating({ species: 'Conejo', gender: 'HEMBRA', currentWeight: 950, status: 'HEALTHY' }),
-    false
-  );
-  assert.equal(
-    isAnimalReadyForMating({ species: 'Conejo', gender: 'HEMBRA', currentWeight: 2900, status: 'HEALTHY' }),
+    isAnimalReadyForMating({ gender: 'MACHO', currentWeight: 900, status: 'HEALTHY' }),
     true
+  );
+  assert.equal(
+    isAnimalReadyForMating({ gender: 'HEMBRA', currentWeight: 950, status: 'SOLD' }),
+    false
   );
 
   assert.equal(
     calculateWeaningDate('Cuy', '2026-01-01').toISOString(),
     '2026-01-15T00:00:00.000Z'
   );
-  assert.equal(
-    calculateWeaningDate('Conejo', '2026-01-01').toISOString(),
-    '2026-01-31T00:00:00.000Z'
-  );
-  assert.equal(calculateWeaningDate('Gallina', '2026-01-01'), null);
+});
+
+test('animalSchema accepts Cuy and rejects non-cuy species', () => {
+  const validCuy = animalSchema.safeParse({
+    name: 'CUY-01',
+    species: 'Cuy',
+    breed: 'Perú',
+    birthDate: '2026-01-10',
+    gender: 'HEMBRA',
+    status: 'HEALTHY',
+    currentWeight: 850,
+  });
+  assert.equal(validCuy.success, true);
+
+  const rejectedRabbit = animalSchema.safeParse({
+    name: 'CON-01',
+    species: 'Conejo',
+    breed: 'Nueva Zelanda',
+    birthDate: '2026-01-10',
+    gender: 'HEMBRA',
+    status: 'HEALTHY',
+    currentWeight: 2900,
+  });
+  assert.equal(rejectedRabbit.success, false);
 });
 
 test('rate limiter blocks after exceeding limit and resets after window', async () => {

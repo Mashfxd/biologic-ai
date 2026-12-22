@@ -1,16 +1,16 @@
-# BioLogic AI - Sistema de Gestión Zootécnica con IA
+# BioLogic AI - Sistema de Gestión Zootécnica de Cuyes con IA
 
-Sistema web fullstack desarrollado con **Next.js 16 (App Router)**, **Prisma ORM (PostgreSQL)**, **Tailwind CSS v4**, **Zod** y **Google Gemini AI (`@google/genai`)** para la gestión integral y optimización productiva de animales menores (cuyes, conejos y gallinas).
+Sistema web fullstack desarrollado con **Next.js 16 (App Router)**, **Prisma ORM (PostgreSQL)**, **Tailwind CSS v4**, **Zod** y **Google Gemini AI (`@google/genai`)**, especializado en la crianza tecnificada y optimización productiva de **cuyes (*Cavia porcellus*)**.
 
 ---
 
 ## Características Principales
 
 - **Dashboard Zootécnico en Tiempo Real**: Población Activa, Morbilidad, Mortalidad, Nacimientos, **Índice de Conversión Alimenticia (ICA)** y evolución mensual real de peso promedio.
-- **BioLogic IA (`@google/genai`)**: Análisis técnico automatizado con Gemini 2.5 Flash protegido con `systemInstruction`, límites de tasa y respaldo determinista basado en reglas zootécnicas.
-- **Módulos Operativos Multiespecie**:
-  - **Inventario (`/animals`)**: Control de reproductores y engorde con razas y alertas de empadre específicas por especie (Cuy: H ≥ 800 g / M ≥ 900 g; Conejo: H ≥ 2800 g / M ≥ 3000 g; Gallina: H ≥ 1500 g / M ≥ 2000 g).
-  - **Producción (`/production`)**: Registro de partos, pozas, validación de misma especie entre madre/padre y cálculo de destete según especie (14 días en cuyes, 30 días en conejos).
+- **BioLogic IA (`@google/genai`)**: Análisis técnico especializado en cuyes con Gemini 2.5 Flash protegido con `systemInstruction`, límites de tasa y respaldo determinista basado en reglas zootécnicas.
+- **Módulos Operativos Especializados en Cuyes**:
+  - **Inventario (`/animals`)**: Control exclusivo de cuyes (líneas Perú, Andina, Inti, Criolla) con alertas automáticas de aptitud para empadre en animales activos (Hembras ≥ 800 g, Machos ≥ 900 g).
+  - **Producción (`/production`)**: Registro de partos, pozas, nacidos vivos/muertos, peso promedio al nacer y fecha de destete automática a los 14 días.
   - **Alimentación (`/feeding`)**: Control de raciones y consumo acumulado en kg.
   - **Salud Animal (`/health`)**: Historial clínico con cambio automático a *En Tratamiento (`SICK`)* al registrar nuevos episodios sin alterar estados históricos al corregir erratas.
   - **Crecimiento (`/growth`)**: Bitácora de pesajes sincronizada transaccionalmente con `currentWeight` y `readyForMating`.
@@ -56,20 +56,9 @@ npm run dev
 
 - **Autenticación y RBAC**: El login nunca crea cuentas y aplica rate limiting (5 intentos cada 15 minutos por IP; usa Upstash Redis en producción serverless o memoria local en desarrollo). Las rutas API validan el usuario y rol actuales contra PostgreSQL en cada solicitud.
 - **Protección de Administradores y Contraseñas**: Las cuentas de usuario requieren contraseñas de al menos 10 caracteres (12 para el administrador inicial en `seed.js`) hasheadas con `bcrypt` (coste 12). El sistema impide auto-degradarse o dejar la aplicación sin ningún `ADMIN`.
-- **Trazabilidad de Animales y Pesajes**: El peso inicial crea un pesaje normalizado a fecha calendario UTC (`America/Lima`). Un animal recién registrado sin historial operativo adicional puede eliminarse (limpiando su pesaje inicial en transacción); si ya cuenta con pesajes adicionales, salud, alimentación o partos, debe marcarse como *Vendido* o *Fallecido*.
+- **Trazabilidad de Cuyes y Pesajes**: El peso inicial crea un pesaje normalizado a fecha calendario UTC (`America/Lima`). Un animal recién registrado sin historial operativo adicional puede eliminarse (limpiando su pesaje inicial en transacción); si ya cuenta con pesajes adicionales, salud, alimentación o partos, debe marcarse como *Vendido* o *Fallecido*.
 - **Cálculo de ICA**: Empareja el alimento registrado después del primer pesaje y hasta el último `(first, last]` por animal, incluyendo pérdidas de peso, y devuelve `null` cuando no hay alimento o ganancia neta positiva.
 - **Monitoreo**: Incluye `/api/healthcheck` (verifica conectividad con PostgreSQL), `/api/notifications` desacoplado de `/api/metrics`, headers de seguridad HTTP en `next.config.mjs` y workflow de CI en `.github/workflows/ci.yml`.
-
-### Bases de datos existentes
-
-Si ya creaste las tablas con `prisma db push`, verifica primero que coincidan con `202611050001_baseline` (incluidos índices y claves foráneas), respalda la base y ejecuta:
-
-```bash
-npx prisma migrate resolve --applied 202611050001_baseline
-npx prisma migrate deploy
-```
-
-Para bases vacías basta con `npx prisma migrate deploy`.
 
 ### Validación local
 

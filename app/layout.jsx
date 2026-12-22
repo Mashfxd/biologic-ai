@@ -1,9 +1,9 @@
 import './globals.css';
 
 export const metadata = {
-  title: 'BioLogic AI - Producción Animal',
+  title: 'BioLogic AI - Producción de Cuyes',
   description:
-    'Sistema de gestión con IA para la optimización de producción de animales menores.',
+    'Sistema de gestión zootécnica con IA especializado en crianza tecnificada de cuyes.',
   icons: {
     icon: '/logo.jpg',
   },
