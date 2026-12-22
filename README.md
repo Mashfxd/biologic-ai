@@ -67,3 +67,11 @@ npm run lint
 npm test
 npm run build
 ```
+
+---
+
+## Licencia y Propiedad Intelectual
+
+**Todos los derechos reservados (`UNLICENSED`).**  
+Este software es de código propietario; consulta el archivo [LICENSE](./LICENSE) para conocer las restricciones de uso, copia, modificación y distribución. Se permite su revisión exclusivamente con fines de evaluación académica.
+
