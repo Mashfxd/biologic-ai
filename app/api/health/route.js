@@ -2,6 +2,16 @@ import { NextResponse } from 'next/server';
 import prisma from '@/lib/prisma';
 import { healthLogSchema } from '@/lib/validations';
 import { requireAuth } from '@/lib/auth';
+import { handleApiError } from '@/lib/api-errors';
+
+const animalSelect = {
+  select: {
+    id: true,
+    name: true,
+    species: true,
+    status: true,
+  },
+};
 
 export async function GET() {
   const { response } = await requireAuth();
@@ -10,7 +20,7 @@ export async function GET() {
   try {
     const records = await prisma.healthLog.findMany({
       include: {
-        animal: true,
+        animal: animalSelect,
       },
       orderBy: {
         date: 'desc',
@@ -19,12 +29,10 @@ export async function GET() {
 
     return NextResponse.json(records || []);
   } catch (error) {
-    console.error('Error GET HealthLog:', error);
-
-    return NextResponse.json(
-      { error: 'Error al obtener registros de salud' },
-      { status: 500 }
-    );
+    return handleApiError(error, {
+      route: 'GET /api/health',
+      fallbackMessage: 'Error al obtener registros de salud',
+    });
   }
 }
 
@@ -50,9 +58,8 @@ export async function POST(req) {
 
     const record = await prisma.$transaction(async (tx) => {
       const animal = await tx.animal.findUnique({
-        where: {
-          id: data.animal_id,
-        },
+        where: { id: data.animal_id },
+        select: { id: true, status: true },
       });
 
       if (!animal) {
@@ -64,12 +71,8 @@ export async function POST(req) {
       }
 
       await tx.animal.update({
-        where: {
-          id: data.animal_id,
-        },
-        data: {
-          status: 'SICK',
-        },
+        where: { id: data.animal_id },
+        data: { status: 'SICK' },
       });
 
       return tx.healthLog.create({
@@ -80,33 +83,17 @@ export async function POST(req) {
           date: data.date,
         },
         include: {
-          animal: true,
+          animal: animalSelect,
         },
       });
     });
 
     return NextResponse.json(record, { status: 201 });
   } catch (error) {
-    console.error('Error POST HealthLog:', error);
-
-    if (error.message === 'ANIMAL_NOT_FOUND') {
-      return NextResponse.json(
-        { error: 'El animal seleccionado no existe.' },
-        { status: 404 }
-      );
-    }
-
-    if (error.message === 'ANIMAL_NOT_ACTIVE') {
-      return NextResponse.json(
-        { error: 'No se puede registrar tratamiento para un animal vendido o fallecido.' },
-        { status: 400 }
-      );
-    }
-
-    return NextResponse.json(
-      { error: 'Error al crear registro de salud' },
-      { status: 500 }
-    );
+    return handleApiError(error, {
+      route: 'POST /api/health',
+      fallbackMessage: 'Error al crear registro de salud',
+    });
   }
 }
 
@@ -118,11 +105,8 @@ export async function PUT(req) {
     const body = await req.json();
     const id = Number(body.id);
 
-    if (!id || Number.isNaN(id)) {
-      return NextResponse.json(
-        { error: 'ID inválido' },
-        { status: 400 }
-      );
+    if (!Number.isSafeInteger(id) || id <= 0) {
+      return NextResponse.json({ error: 'ID inválido' }, { status: 400 });
     }
 
     const parsed = healthLogSchema.safeParse(body);
@@ -141,9 +125,8 @@ export async function PUT(req) {
 
     const record = await prisma.$transaction(async (tx) => {
       const animal = await tx.animal.findUnique({
-        where: {
-          id: data.animal_id,
-        },
+        where: { id: data.animal_id },
+        select: { id: true, status: true },
       });
 
       if (!animal) {
@@ -154,19 +137,10 @@ export async function PUT(req) {
         throw new Error('ANIMAL_NOT_ACTIVE');
       }
 
-      await tx.animal.update({
-        where: {
-          id: data.animal_id,
-        },
-        data: {
-          status: 'SICK',
-        },
-      });
-
+      // Do NOT force status = 'SICK' on historical log edits; a recovered animal
+      // should remain HEALTHY when correcting a typo in past clinical notes.
       return tx.healthLog.update({
-        where: {
-          id,
-        },
+        where: { id },
         data: {
           animal_id: data.animal_id,
           diagnostic: data.diagnostic,
@@ -174,33 +148,18 @@ export async function PUT(req) {
           date: data.date,
         },
         include: {
-          animal: true,
+          animal: animalSelect,
         },
       });
     });
 
     return NextResponse.json(record);
   } catch (error) {
-    console.error('Error PUT HealthLog:', error);
-
-    if (error.message === 'ANIMAL_NOT_FOUND') {
-      return NextResponse.json(
-        { error: 'El animal seleccionado no existe.' },
-        { status: 404 }
-      );
-    }
-
-    if (error.message === 'ANIMAL_NOT_ACTIVE') {
-      return NextResponse.json(
-        { error: 'No se puede registrar tratamiento para un animal vendido o fallecido.' },
-        { status: 400 }
-      );
-    }
-
-    return NextResponse.json(
-      { error: 'Error al actualizar registro de salud' },
-      { status: 500 }
-    );
+    return handleApiError(error, {
+      route: 'PUT /api/health',
+      notFoundMessage: 'El registro de salud no existe.',
+      fallbackMessage: 'Error al actualizar registro de salud',
+    });
   }
 }
 
@@ -212,28 +171,20 @@ export async function DELETE(req) {
     const { searchParams } = new URL(req.url);
     const id = Number(searchParams.get('id'));
 
-    if (!id || Number.isNaN(id)) {
-      return NextResponse.json(
-        { error: 'ID inválido' },
-        { status: 400 }
-      );
+    if (!Number.isSafeInteger(id) || id <= 0) {
+      return NextResponse.json({ error: 'ID inválido' }, { status: 400 });
     }
 
-    await prisma.healthLog.delete({
-      where: {
-        id,
-      },
-    });
+    await prisma.healthLog.delete({ where: { id } });
 
     return NextResponse.json({
       message: 'Registro de salud eliminado',
     });
   } catch (error) {
-    console.error('Error DELETE HealthLog:', error);
-
-    return NextResponse.json(
-      { error: 'Error al eliminar registro de salud' },
-      { status: 500 }
-    );
+    return handleApiError(error, {
+      route: 'DELETE /api/health',
+      notFoundMessage: 'El registro de salud no existe.',
+      fallbackMessage: 'Error al eliminar registro de salud',
+    });
   }
 }

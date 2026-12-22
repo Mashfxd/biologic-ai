@@ -2,6 +2,7 @@
 import React, { useState, useEffect } from 'react';
 import { PlusCircle, Calendar, X, Edit, Trash2, Weight, Search } from 'lucide-react';
 import Card from '@/components/ui/Card';
+import { formatCalendarDate, getTodayInputValue } from '@/lib/dates.mjs';
 
 export default function GrowthPage() {
   const [records, setRecords] = useState([]);
@@ -15,7 +16,7 @@ export default function GrowthPage() {
   const [formData, setFormData] = useState({
     animal_id: '',
     weight: '',
-    date: new Date().toISOString().split('T')[0],
+    date: getTodayInputValue(),
   });
 
 
@@ -64,7 +65,7 @@ export default function GrowthPage() {
       setFormData({
         animal_id: animals.length > 0 ? animals[0].id : '',
         weight: '',
-        date: new Date().toISOString().split('T')[0],
+        date: getTodayInputValue(),
       });
     }
 
@@ -137,7 +138,7 @@ export default function GrowthPage() {
     return (
       record.animal?.name?.toLowerCase().includes(term) ||
       record.weight?.toString().includes(term) ||
-      new Date(record.date).toLocaleDateString('es-ES').includes(term)
+      formatCalendarDate(record.date).includes(term)
     );
   });
 
@@ -205,7 +206,7 @@ export default function GrowthPage() {
                     <span className="md:hidden text-[10px] font-bold text-slate-400 uppercase">Fecha del Pesaje</span>
                     <div className="flex items-center gap-2 text-slate-600 dark:text-slate-300 font-medium text-sm">
                       <Calendar size={14} className="hidden md:block text-slate-400" />
-                      {new Date(record.date).toLocaleDateString('es-ES', { day: '2-digit', month: '2-digit', year: 'numeric' })}
+                      {formatCalendarDate(record.date)}
                     </div>
                   </td>
 

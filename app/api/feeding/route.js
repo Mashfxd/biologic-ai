@@ -2,6 +2,15 @@ import { NextResponse } from 'next/server';
 import prisma from '@/lib/prisma';
 import { feedingLogSchema } from '@/lib/validations';
 import { requireAuth } from '@/lib/auth';
+import { handleApiError } from '@/lib/api-errors';
+
+const animalSelect = {
+  select: {
+    id: true,
+    name: true,
+    species: true,
+  },
+};
 
 export async function GET() {
   const { response } = await requireAuth();
@@ -10,19 +19,17 @@ export async function GET() {
   try {
     const records = await prisma.feedingLog.findMany({
       include: {
-        animal: true,
+        animal: animalSelect,
       },
       orderBy: { date: 'desc' },
     });
 
     return NextResponse.json(records || []);
   } catch (error) {
-    console.error('Error GET FeedingLog:', error);
-
-    return NextResponse.json(
-      { error: 'Error al obtener registros de alimentación' },
-      { status: 500 }
-    );
+    return handleApiError(error, {
+      route: 'GET /api/feeding',
+      fallbackMessage: 'Error al obtener registros de alimentación',
+    });
   }
 }
 
@@ -53,16 +60,18 @@ export async function POST(req) {
         quantity: data.quantity,
         date: data.date,
       },
+      include: {
+        animal: animalSelect,
+      },
     });
 
     return NextResponse.json(record, { status: 201 });
   } catch (error) {
-    console.error('Error POST FeedingLog:', error);
-
-    return NextResponse.json(
-      { error: 'Error al crear registro de alimentación' },
-      { status: 500 }
-    );
+    return handleApiError(error, {
+      route: 'POST /api/feeding',
+      foreignKeyMessage: 'El animal seleccionado no existe.',
+      fallbackMessage: 'Error al crear registro de alimentación',
+    });
   }
 }
 
@@ -74,11 +83,8 @@ export async function PUT(req) {
     const body = await req.json();
     const id = Number(body.id);
 
-    if (!id || Number.isNaN(id)) {
-      return NextResponse.json(
-        { error: 'ID inválido' },
-        { status: 400 }
-      );
+    if (!Number.isSafeInteger(id) || id <= 0) {
+      return NextResponse.json({ error: 'ID inválido' }, { status: 400 });
     }
 
     const parsed = feedingLogSchema.safeParse(body);
@@ -103,16 +109,19 @@ export async function PUT(req) {
         quantity: data.quantity,
         date: data.date,
       },
+      include: {
+        animal: animalSelect,
+      },
     });
 
     return NextResponse.json(record);
   } catch (error) {
-    console.error('Error PUT FeedingLog:', error);
-
-    return NextResponse.json(
-      { error: 'Error al actualizar registro de alimentación' },
-      { status: 500 }
-    );
+    return handleApiError(error, {
+      route: 'PUT /api/feeding',
+      notFoundMessage: 'El registro de alimentación no existe.',
+      foreignKeyMessage: 'El animal seleccionado no existe.',
+      fallbackMessage: 'Error al actualizar registro de alimentación',
+    });
   }
 }
 
@@ -124,24 +133,18 @@ export async function DELETE(req) {
     const { searchParams } = new URL(req.url);
     const id = Number(searchParams.get('id'));
 
-    if (!id || Number.isNaN(id)) {
-      return NextResponse.json(
-        { error: 'ID inválido' },
-        { status: 400 }
-      );
+    if (!Number.isSafeInteger(id) || id <= 0) {
+      return NextResponse.json({ error: 'ID inválido' }, { status: 400 });
     }
 
-    await prisma.feedingLog.delete({
-      where: { id },
-    });
+    await prisma.feedingLog.delete({ where: { id } });
 
     return NextResponse.json({ message: 'Eliminado' });
   } catch (error) {
-    console.error('Error DELETE FeedingLog:', error);
-
-    return NextResponse.json(
-      { error: 'Error al eliminar registro de alimentación' },
-      { status: 500 }
-    );
+    return handleApiError(error, {
+      route: 'DELETE /api/feeding',
+      notFoundMessage: 'El registro de alimentación no existe.',
+      fallbackMessage: 'Error al eliminar registro de alimentación',
+    });
   }
 }

@@ -3,6 +3,16 @@ import { NextResponse } from 'next/server';
 import prisma from '@/lib/prisma';
 import { growthLogSchema } from '@/lib/validations';
 import { requireAuth } from '@/lib/auth';
+import { handleApiError } from '@/lib/api-errors';
+
+const animalSelect = {
+  select: {
+    id: true,
+    name: true,
+    species: true,
+    currentWeight: true,
+  },
+};
 
 export async function GET() {
   const { response } = await requireAuth();
@@ -11,22 +21,17 @@ export async function GET() {
   try {
     const records = await prisma.growthLog.findMany({
       include: {
-        animal: true,
+        animal: animalSelect,
       },
-      orderBy: {
-        date: 'desc',
-      },
+      orderBy: [{ date: 'desc' }, { id: 'desc' }],
     });
 
     return NextResponse.json(records || []);
   } catch (error) {
-    if (error.code === 'P2034') return NextResponse.json({ error: 'Otro usuario modific? los pesajes. Actualiza y vuelve a intentar.' }, { status: 409 });
-    console.error('Error GET GrowthLog:', error);
-
-    return NextResponse.json(
-      { error: 'Error al obtener registros de crecimiento' },
-      { status: 500 }
-    );
+    return handleApiError(error, {
+      route: 'GET /api/growth',
+      fallbackMessage: 'Error al obtener registros de crecimiento',
+    });
   }
 }
 
@@ -50,32 +55,35 @@ export async function POST(req) {
 
     const data = parsed.data;
 
-    const record = await prisma.$transaction(async (tx) => {
-      const createdRecord = await tx.growthLog.create({
-        data: {
-          animal_id: data.animal_id,
-          weight: data.weight,
-          date: data.date,
-        },
-        include: {
-          animal: true,
-        },
-      });
+    const record = await prisma.$transaction(
+      async (tx) => {
+        const createdRecord = await tx.growthLog.create({
+          data: {
+            animal_id: data.animal_id,
+            weight: data.weight,
+            date: data.date,
+          },
+          include: {
+            animal: animalSelect,
+          },
+        });
 
-      await syncAnimalCurrentWeight(tx, data.animal_id);
+        await syncAnimalCurrentWeight(tx, data.animal_id);
 
-      return createdRecord;
-    }, { isolationLevel: 'Serializable' });
+        return createdRecord;
+      },
+      { isolationLevel: 'Serializable' }
+    );
 
     return NextResponse.json(record, { status: 201 });
   } catch (error) {
-    if (error.code === 'P2034') return NextResponse.json({ error: 'Otro usuario modific? los pesajes. Actualiza y vuelve a intentar.' }, { status: 409 });
-    console.error('Error POST GrowthLog:', error);
-
-    return NextResponse.json(
-      { error: 'Error al crear registro de crecimiento' },
-      { status: 500 }
-    );
+    return handleApiError(error, {
+      route: 'POST /api/growth',
+      foreignKeyMessage: 'El animal seleccionado no existe.',
+      serializableMessage:
+        'Otro usuario modificó los pesajes. Actualiza y vuelve a intentar.',
+      fallbackMessage: 'Error al crear registro de crecimiento',
+    });
   }
 }
 
@@ -87,11 +95,8 @@ export async function PUT(req) {
     const body = await req.json();
     const id = Number(body.id);
 
-    if (!id || Number.isNaN(id)) {
-      return NextResponse.json(
-        { error: 'ID inválido' },
-        { status: 400 }
-      );
+    if (!Number.isSafeInteger(id) || id <= 0) {
+      return NextResponse.json({ error: 'ID inválido' }, { status: 400 });
     }
 
     const parsed = growthLogSchema.safeParse(body);
@@ -108,49 +113,49 @@ export async function PUT(req) {
 
     const data = parsed.data;
 
-    const record = await prisma.$transaction(async (tx) => {
-      const previousRecord = await tx.growthLog.findUnique({
-        where: {
-          id,
-        },
-        select: {
-          animal_id: true,
-        },
-      });
+    const record = await prisma.$transaction(
+      async (tx) => {
+        const previousRecord = await tx.growthLog.findUnique({
+          where: { id },
+          select: { animal_id: true },
+        });
 
-      const updatedRecord = await tx.growthLog.update({
-        where: {
-          id,
-        },
-        data: {
-          animal_id: data.animal_id,
-          weight: data.weight,
-          date: data.date,
-        },
-        include: {
-          animal: true,
-        },
-      });
+        const updatedRecord = await tx.growthLog.update({
+          where: { id },
+          data: {
+            animal_id: data.animal_id,
+            weight: data.weight,
+            date: data.date,
+          },
+          include: {
+            animal: animalSelect,
+          },
+        });
 
-      if (previousRecord?.animal_id && previousRecord.animal_id !== data.animal_id) {
-        await syncAnimalCurrentWeight(tx, previousRecord.animal_id);
-      }
+        if (
+          previousRecord?.animal_id &&
+          previousRecord.animal_id !== data.animal_id
+        ) {
+          await syncAnimalCurrentWeight(tx, previousRecord.animal_id);
+        }
 
-      await syncAnimalCurrentWeight(tx, data.animal_id);
+        await syncAnimalCurrentWeight(tx, data.animal_id);
 
-      return updatedRecord;
-    }, { isolationLevel: 'Serializable' });
+        return updatedRecord;
+      },
+      { isolationLevel: 'Serializable' }
+    );
 
     return NextResponse.json(record);
   } catch (error) {
-    if (error.code === 'P2034') return NextResponse.json({ error: 'Otro usuario modific? los pesajes. Actualiza y vuelve a intentar.' }, { status: 409 });
-    if (error.message === 'LAST_WEIGHT') return NextResponse.json({ error: 'El animal debe conservar un pesaje. Edita el peso o registra uno de reemplazo.' }, { status: 409 });
-    console.error('Error PUT GrowthLog:', error);
-
-    return NextResponse.json(
-      { error: 'Error al actualizar registro de crecimiento' },
-      { status: 500 }
-    );
+    return handleApiError(error, {
+      route: 'PUT /api/growth',
+      notFoundMessage: 'El registro de pesaje no existe.',
+      foreignKeyMessage: 'El animal seleccionado no existe.',
+      serializableMessage:
+        'Otro usuario modificó los pesajes. Actualiza y vuelve a intentar.',
+      fallbackMessage: 'Error al actualizar registro de crecimiento',
+    });
   }
 }
 
@@ -162,45 +167,36 @@ export async function DELETE(req) {
     const { searchParams } = new URL(req.url);
     const id = Number(searchParams.get('id'));
 
-    if (!id || Number.isNaN(id)) {
-      return NextResponse.json(
-        { error: 'ID inválido' },
-        { status: 400 }
-      );
+    if (!Number.isSafeInteger(id) || id <= 0) {
+      return NextResponse.json({ error: 'ID inválido' }, { status: 400 });
     }
 
-    await prisma.$transaction(async (tx) => {
-      const record = await tx.growthLog.findUnique({
-        where: {
-          id,
-        },
-        select: {
-          animal_id: true,
-        },
-      });
+    await prisma.$transaction(
+      async (tx) => {
+        const record = await tx.growthLog.findUnique({
+          where: { id },
+          select: { animal_id: true },
+        });
 
-      await tx.growthLog.delete({
-        where: {
-          id,
-        },
-      });
+        await tx.growthLog.delete({ where: { id } });
 
-      if (record?.animal_id) {
-        await syncAnimalCurrentWeight(tx, record.animal_id);
-      }
-    }, { isolationLevel: 'Serializable' });
+        if (record?.animal_id) {
+          await syncAnimalCurrentWeight(tx, record.animal_id);
+        }
+      },
+      { isolationLevel: 'Serializable' }
+    );
 
     return NextResponse.json({
       message: 'Registro de crecimiento eliminado',
     });
   } catch (error) {
-    if (error.code === 'P2034') return NextResponse.json({ error: 'Otro usuario modific? los pesajes. Actualiza y vuelve a intentar.' }, { status: 409 });
-    if (error.message === 'LAST_WEIGHT') return NextResponse.json({ error: 'El animal debe conservar un pesaje. Edita el peso o registra uno de reemplazo.' }, { status: 409 });
-    console.error('Error DELETE GrowthLog:', error);
-
-    return NextResponse.json(
-      { error: 'Error al eliminar registro de crecimiento' },
-      { status: 500 }
-    );
+    return handleApiError(error, {
+      route: 'DELETE /api/growth',
+      notFoundMessage: 'El registro de pesaje no existe.',
+      serializableMessage:
+        'Otro usuario modificó los pesajes. Actualiza y vuelve a intentar.',
+      fallbackMessage: 'Error al eliminar registro de crecimiento',
+    });
   }
 }
