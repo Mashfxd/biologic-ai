@@ -3,15 +3,31 @@ import { getMetrics } from '@/lib/metrics';
 import prisma from '@/lib/prisma';
 import { requireAuth } from '@/lib/auth';
 import { analyzeProduction } from '@/lib/geminiService';
+import { createRateLimiter } from '@/lib/rate-limit.mjs';
+import { handleApiError, rateLimitResponse } from '@/lib/api-errors';
 
-export async function POST(req) {
-  const { response } = await requireAuth();
+const aiLimiter = createRateLimiter({
+  prefix: 'ai-analyze',
+  limit: 10,
+  windowMs: 60 * 60 * 1000,
+});
+
+export async function POST() {
+  const { user, response } = await requireAuth();
   if (response) return response;
 
   try {
-    const metrics = await getMetrics();
-    const [animals, growthLogs, feedingLogs, healthLogs] =
+    const rate = await aiLimiter.check(`user:${user.id}`);
+    if (!rate.allowed) {
+      return rateLimitResponse(
+        rate,
+        `Has alcanzado el límite de análisis con IA por hora. Intenta nuevamente en ${rate.retryAfterSeconds} segundos.`
+      );
+    }
+
+    const [metrics, animals, growthLogs, feedingLogs, healthLogs] =
       await Promise.all([
+        getMetrics(),
         prisma.animal.findMany({
           take: 15,
           orderBy: { updatedAt: 'desc' },
@@ -57,6 +73,8 @@ export async function POST(req) {
         }),
       ]);
 
+    const rawIca = metrics.eficiencia.indiceConversionAlimenticia;
+
     const summary = {
       activePopulation: metrics.poblacionActiva,
       sickAnimals: metrics.animalesEnfermos,
@@ -65,7 +83,7 @@ export async function POST(req) {
       avgCurrentWeight: Number(metrics.pesoPromedioActual),
       totalBirths: metrics.produccion.totalCrias,
       avgBirthsPerDelivery: Number(metrics.produccion.promedioCriasPorParto),
-      ica: Number(metrics.eficiencia.indiceConversionAlimenticia),
+      ica: rawIca === null ? null : Number(rawIca),
     };
 
     const result = await analyzeProduction({
@@ -78,10 +96,10 @@ export async function POST(req) {
 
     return NextResponse.json(result);
   } catch (error) {
-    console.error('Error en /api/ai/analyze:', error);
-    return NextResponse.json(
-      { error: 'No se pudo generar el análisis zootécnico en este momento.' },
-      { status: 500 }
-    );
+    return handleApiError(error, {
+      route: 'POST /api/ai/analyze',
+      fallbackMessage:
+        'No se pudo generar el análisis zootécnico en este momento.',
+    });
   }
 }

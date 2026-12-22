@@ -3,6 +3,8 @@ import prisma from '@/lib/prisma';
 import bcrypt from 'bcryptjs';
 import { requireAdmin } from '@/lib/auth';
 import { createUserSchema, updateUserSchema } from '@/lib/validations';
+import { BCRYPT_ROUNDS } from '@/lib/constants.mjs';
+import { handleApiError } from '@/lib/api-errors';
 
 export async function GET() {
   const { response } = await requireAdmin();
@@ -16,12 +18,10 @@ export async function GET() {
 
     return NextResponse.json(users);
   } catch (error) {
-    console.error('Error al obtener usuarios:', error);
-
-    return NextResponse.json(
-      { error: 'Error al obtener usuarios' },
-      { status: 500 }
-    );
+    return handleApiError(error, {
+      route: 'GET /api/users',
+      fallbackMessage: 'Error al obtener usuarios',
+    });
   }
 }
 
@@ -49,16 +49,17 @@ export async function POST(req) {
       where: {
         OR: [{ username }, { email }],
       },
+      select: { id: true },
     });
 
     if (existingUser) {
       return NextResponse.json(
         { error: 'El usuario o email ya están registrados' },
-        { status: 400 }
+        { status: 409 }
       );
     }
 
-    const hashedPassword = await bcrypt.hash(password, 10);
+    const hashedPassword = await bcrypt.hash(password, BCRYPT_ROUNDS);
 
     await prisma.user.create({
       data: {
@@ -74,19 +75,11 @@ export async function POST(req) {
       { status: 201 }
     );
   } catch (error) {
-    console.error('DETALLE DEL ERROR:', error);
-
-    if (error.code === 'P1001') {
-      return NextResponse.json(
-        { error: 'No se pudo conectar a la base de datos' },
-        { status: 503 }
-      );
-    }
-
-    return NextResponse.json(
-      { error: 'Error interno del servidor' },
-      { status: 500 }
-    );
+    return handleApiError(error, {
+      route: 'POST /api/users',
+      conflictMessage: 'El usuario o email ya están registrados.',
+      fallbackMessage: 'Error interno del servidor',
+    });
   }
 }
 
@@ -98,11 +91,8 @@ export async function DELETE(req) {
     const { searchParams } = new URL(req.url);
     const id = Number(searchParams.get('id'));
 
-    if (!id || Number.isNaN(id)) {
-      return NextResponse.json(
-        { error: 'ID inválido' },
-        { status: 400 }
-      );
+    if (!Number.isSafeInteger(id) || id <= 0) {
+      return NextResponse.json({ error: 'ID inválido' }, { status: 400 });
     }
 
     if (user.id === id) {
@@ -112,25 +102,45 @@ export async function DELETE(req) {
       );
     }
 
-    await prisma.user.delete({
-      where: { id },
-    });
+    await prisma.$transaction(
+      async (tx) => {
+        const target = await tx.user.findUnique({
+          where: { id },
+          select: { id: true, role: true },
+        });
+
+        if (!target) {
+          const err = new Error('USER_NOT_FOUND');
+          err.code = 'P2025';
+          throw err;
+        }
+
+        if (target.role === 'ADMIN') {
+          const adminCount = await tx.user.count({ where: { role: 'ADMIN' } });
+          if (adminCount <= 1) {
+            throw new Error('LAST_ADMIN');
+          }
+        }
+
+        await tx.user.delete({ where: { id } });
+      },
+      { isolationLevel: 'Serializable' }
+    );
 
     return NextResponse.json({
       message: 'Usuario eliminado con éxito',
     });
   } catch (error) {
-    console.error('Error al eliminar:', error);
-
-    return NextResponse.json(
-      { error: 'Error al eliminar usuario' },
-      { status: 500 }
-    );
+    return handleApiError(error, {
+      route: 'DELETE /api/users',
+      notFoundMessage: 'El usuario que intentas eliminar no existe.',
+      fallbackMessage: 'Error al eliminar usuario',
+    });
   }
 }
 
 export async function PUT(req) {
-  const { response } = await requireAdmin();
+  const { user: currentUser, response } = await requireAdmin();
   if (response) return response;
 
   try {
@@ -149,6 +159,10 @@ export async function PUT(req) {
 
     const { id, username, email, role, password } = parsed.data;
 
+    if (currentUser.id === id && role !== 'ADMIN') {
+      throw new Error('SELF_DEMOTION');
+    }
+
     const updateData = {
       username,
       email,
@@ -156,30 +170,53 @@ export async function PUT(req) {
     };
 
     if (password && password.trim() !== '') {
-      updateData.password = await bcrypt.hash(password, 10);
+      updateData.password = await bcrypt.hash(password, BCRYPT_ROUNDS);
     }
 
-    const updatedUser = await prisma.user.update({
-      where: { id },
-      data: updateData,
-      select: {
-        id: true,
-        username: true,
-        email: true,
-        role: true,
+    const updatedUser = await prisma.$transaction(
+      async (tx) => {
+        const existing = await tx.user.findUnique({
+          where: { id },
+          select: { id: true, role: true },
+        });
+
+        if (!existing) {
+          const err = new Error('USER_NOT_FOUND');
+          err.code = 'P2025';
+          throw err;
+        }
+
+        if (existing.role === 'ADMIN' && role !== 'ADMIN') {
+          const adminCount = await tx.user.count({ where: { role: 'ADMIN' } });
+          if (adminCount <= 1) {
+            throw new Error('LAST_ADMIN');
+          }
+        }
+
+        return tx.user.update({
+          where: { id },
+          data: updateData,
+          select: {
+            id: true,
+            username: true,
+            email: true,
+            role: true,
+          },
+        });
       },
-    });
+      { isolationLevel: 'Serializable' }
+    );
 
     return NextResponse.json({
       message: 'Usuario actualizado',
       user: updatedUser,
     });
   } catch (error) {
-    console.error('Error al actualizar:', error);
-
-    return NextResponse.json(
-      { error: 'Error al actualizar usuario' },
-      { status: 500 }
-    );
+    return handleApiError(error, {
+      route: 'PUT /api/users',
+      conflictMessage: 'El usuario o email ya están registrados por otra cuenta.',
+      notFoundMessage: 'El usuario que intentas actualizar no existe.',
+      fallbackMessage: 'Error al actualizar usuario',
+    });
   }
 }

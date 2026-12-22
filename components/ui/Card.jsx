@@ -1,14 +1,14 @@
 import React from 'react';
-import { clsx } from 'clsx';
-import { twMerge } from 'tailwind-merge';
-
-function cn(...inputs) {
-  return twMerge(clsx(inputs));
-}
+import { cn } from '@/lib/utils';
 
 export default function Card({ children, className }) {
   return (
-    <div className={cn("bg-white border border-slate-200 rounded-xl p-5 shadow-sm", className)}>
+    <div
+      className={cn(
+        'bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5 shadow-sm transition-colors',
+        className
+      )}
+    >
       {children}
     </div>
   );

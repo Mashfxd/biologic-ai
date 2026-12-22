@@ -2,12 +2,15 @@ import { NextResponse } from 'next/server';
 import prisma from '@/lib/prisma';
 import { requireAuth } from '@/lib/auth';
 import { productionSchema } from '@/lib/validations';
+import { calculateWeaningDate } from '@/lib/species-config.mjs';
+import { handleApiError } from '@/lib/api-errors';
 
 const productionInclude = {
   mother: {
     select: {
       id: true,
       name: true,
+      species: true,
       breed: true,
       gender: true,
       currentWeight: true,
@@ -17,6 +20,7 @@ const productionInclude = {
     select: {
       id: true,
       name: true,
+      species: true,
       breed: true,
       gender: true,
       currentWeight: true,
@@ -42,9 +46,8 @@ function normalizeOptionalDate(value) {
 
 async function validateParents(motherId, fatherId) {
   const motherAnimal = await prisma.animal.findUnique({
-    where: {
-      id: motherId,
-    },
+    where: { id: motherId },
+    select: { id: true, name: true, species: true, gender: true, status: true },
   });
 
   if (!motherAnimal) {
@@ -70,9 +73,8 @@ async function validateParents(motherId, fatherId) {
 
   if (fatherId) {
     const fatherAnimal = await prisma.animal.findUnique({
-      where: {
-        id: fatherId,
-      },
+      where: { id: fatherId },
+      select: { id: true, name: true, species: true, gender: true, status: true },
     });
 
     if (!fatherAnimal) {
@@ -95,25 +97,32 @@ async function validateParents(motherId, fatherId) {
         status: 400,
       };
     }
+
+    if (fatherAnimal.species !== motherAnimal.species) {
+      return {
+        error: `El padre (${fatherAnimal.species}) y la madre (${motherAnimal.species}) deben ser de la misma especie.`,
+        status: 400,
+      };
+    }
   }
 
-  return null;
+  return { motherAnimal };
 }
 
-function buildProductionData(data, motherId, fatherId) {
-  const calculatedWeaningDate = new Date(data.birthDate);
-  calculatedWeaningDate.setDate(calculatedWeaningDate.getDate() + 14);
+function buildProductionData(data, motherId, fatherId, motherSpecies) {
+  const matingDate = normalizeOptionalDate(data.matingDate);
+  const weaningDate = calculateWeaningDate(motherSpecies, data.birthDate);
 
   return {
     poza: data.poza.toUpperCase(),
     motherId,
     fatherId,
-    matingDate: normalizeOptionalDate(data.matingDate),
+    matingDate,
     birthDate: data.birthDate,
     bornAlive: data.bornAlive,
     bornDead: data.bornDead || 0,
     avgBirthWeight: data.avgBirthWeight,
-    weaningDate: calculatedWeaningDate,
+    weaningDate,
     observations: data.observations || null,
   };
 }
@@ -132,12 +141,10 @@ export async function GET() {
 
     return NextResponse.json(logs, { status: 200 });
   } catch (error) {
-    console.error('Error en GET /api/production:', error);
-
-    return NextResponse.json(
-      { error: 'No se pudo cargar el historial de partos.' },
-      { status: 500 }
-    );
+    return handleApiError(error, {
+      route: 'GET /api/production',
+      fallbackMessage: 'No se pudo cargar el historial de partos.',
+    });
   }
 }
 
@@ -160,12 +167,23 @@ export async function POST(request) {
     }
 
     const data = parsed.data;
+    const matingDate = normalizeOptionalDate(data.matingDate);
+    if (matingDate && matingDate > data.birthDate) {
+      return NextResponse.json(
+        { error: 'La fecha de empadre no puede ser posterior a la fecha de parto.' },
+        { status: 400 }
+      );
+    }
+
     const parsedMotherId = Number(data.motherId);
     const parsedFatherId = normalizeOptionalId(data.fatherId);
 
-    const parentValidation = await validateParents(parsedMotherId, parsedFatherId);
+    const parentValidation = await validateParents(
+      parsedMotherId,
+      parsedFatherId
+    );
 
-    if (parentValidation) {
+    if (parentValidation.error) {
       return NextResponse.json(
         { error: parentValidation.error },
         { status: parentValidation.status }
@@ -173,7 +191,12 @@ export async function POST(request) {
     }
 
     const newProductionLog = await prisma.reproductionLog.create({
-      data: buildProductionData(data, parsedMotherId, parsedFatherId),
+      data: buildProductionData(
+        data,
+        parsedMotherId,
+        parsedFatherId,
+        parentValidation.motherAnimal.species
+      ),
       include: productionInclude,
     });
 
@@ -185,12 +208,10 @@ export async function POST(request) {
       { status: 201 }
     );
   } catch (error) {
-    console.error('Error crítico en POST /api/production:', error);
-
-    return NextResponse.json(
-      { error: 'Error interno del servidor al procesar el registro.' },
-      { status: 500 }
-    );
+    return handleApiError(error, {
+      route: 'POST /api/production',
+      fallbackMessage: 'Error interno del servidor al procesar el registro.',
+    });
   }
 }
 
@@ -202,11 +223,8 @@ export async function PUT(request) {
     const body = await request.json();
     const id = Number(body.id);
 
-    if (!id || Number.isNaN(id)) {
-      return NextResponse.json(
-        { error: 'ID inválido' },
-        { status: 400 }
-      );
+    if (!Number.isSafeInteger(id) || id <= 0) {
+      return NextResponse.json({ error: 'ID inválido' }, { status: 400 });
     }
 
     const parsed = productionSchema.safeParse(body);
@@ -222,12 +240,23 @@ export async function PUT(request) {
     }
 
     const data = parsed.data;
+    const matingDate = normalizeOptionalDate(data.matingDate);
+    if (matingDate && matingDate > data.birthDate) {
+      return NextResponse.json(
+        { error: 'La fecha de empadre no puede ser posterior a la fecha de parto.' },
+        { status: 400 }
+      );
+    }
+
     const parsedMotherId = Number(data.motherId);
     const parsedFatherId = normalizeOptionalId(data.fatherId);
 
-    const parentValidation = await validateParents(parsedMotherId, parsedFatherId);
+    const parentValidation = await validateParents(
+      parsedMotherId,
+      parsedFatherId
+    );
 
-    if (parentValidation) {
+    if (parentValidation.error) {
       return NextResponse.json(
         { error: parentValidation.error },
         { status: parentValidation.status }
@@ -235,10 +264,13 @@ export async function PUT(request) {
     }
 
     const updatedProductionLog = await prisma.reproductionLog.update({
-      where: {
-        id,
-      },
-      data: buildProductionData(data, parsedMotherId, parsedFatherId),
+      where: { id },
+      data: buildProductionData(
+        data,
+        parsedMotherId,
+        parsedFatherId,
+        parentValidation.motherAnimal.species
+      ),
       include: productionInclude,
     });
 
@@ -247,12 +279,11 @@ export async function PUT(request) {
       data: updatedProductionLog,
     });
   } catch (error) {
-    console.error('Error crítico en PUT /api/production:', error);
-
-    return NextResponse.json(
-      { error: 'Error interno del servidor al actualizar el registro.' },
-      { status: 500 }
-    );
+    return handleApiError(error, {
+      route: 'PUT /api/production',
+      notFoundMessage: 'El registro de producción no existe.',
+      fallbackMessage: 'Error interno del servidor al actualizar el registro.',
+    });
   }
 }
 
@@ -264,28 +295,20 @@ export async function DELETE(request) {
     const { searchParams } = new URL(request.url);
     const id = Number(searchParams.get('id'));
 
-    if (!id || Number.isNaN(id)) {
-      return NextResponse.json(
-        { error: 'ID inválido' },
-        { status: 400 }
-      );
+    if (!Number.isSafeInteger(id) || id <= 0) {
+      return NextResponse.json({ error: 'ID inválido' }, { status: 400 });
     }
 
-    await prisma.reproductionLog.delete({
-      where: {
-        id,
-      },
-    });
+    await prisma.reproductionLog.delete({ where: { id } });
 
     return NextResponse.json({
       message: 'Registro de producción eliminado.',
     });
   } catch (error) {
-    console.error('Error crítico en DELETE /api/production:', error);
-
-    return NextResponse.json(
-      { error: 'Error interno del servidor al eliminar el registro.' },
-      { status: 500 }
-    );
+    return handleApiError(error, {
+      route: 'DELETE /api/production',
+      notFoundMessage: 'El registro de producción no existe.',
+      fallbackMessage: 'Error interno del servidor al eliminar el registro.',
+    });
   }
 }

@@ -2,9 +2,10 @@
 import React, { useState, useEffect } from 'react';
 import Card from '@/components/ui/Card';
 import {
-  PlusCircle, Search, Baby, Calendar,
+  PlusCircle, Search, Baby,
   Weight, Activity, X, Save, AlertCircle, Loader2, Edit, Trash2,
 } from 'lucide-react';
+import { formatCalendarDate } from '@/lib/dates.mjs';
 
 const initialFormData = {
   poza: '',
@@ -176,8 +177,15 @@ export default function ProductionPage() {
     (animal) => animal.gender === 'HEMBRA' && ['HEALTHY', 'SICK'].includes(animal.status)
   );
 
+  const selectedMother = femaleAnimals.find(
+    (animal) => String(animal.id) === String(formData.motherId)
+  );
+
   const maleAnimals = animals.filter(
-    (animal) => animal.gender === 'MACHO' && ['HEALTHY', 'SICK'].includes(animal.status)
+    (animal) =>
+      animal.gender === 'MACHO' &&
+      ['HEALTHY', 'SICK'].includes(animal.status) &&
+      (!selectedMother || animal.species === selectedMother.species)
   );
 
   const filteredBirths = births.filter((record) => {
@@ -388,7 +396,7 @@ export default function ProductionPage() {
                   <td className="flex md:table-cell justify-between items-center md:px-6 md:py-4 border-b border-slate-50 dark:border-slate-800 md:border-none py-2 md:py-0">
                     <span className="md:hidden text-[10px] font-bold text-slate-400 uppercase">Datos del Parto</span>
                     <div className="flex flex-col md:items-start items-end text-right md:text-left">
-                      <span className="text-sm font-bold text-slate-800 dark:text-slate-200">{new Date(record.birthDate).toLocaleDateString()}</span>
+                      <span className="text-sm font-bold text-slate-800 dark:text-slate-200">{formatCalendarDate(record.birthDate)}</span>
                       <span className="text-xs font-medium text-slate-500">{record.bornAlive} crías vivas</span>
                     </div>
                   </td>
