@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { getMetrics } from '@/lib/metrics';
+import { getSystemAlerts } from '@/lib/alerts-server';
 import prisma from '@/lib/prisma';
 import { requireAuth } from '@/lib/auth';
 import { analyzeProduction } from '@/lib/geminiService';
@@ -38,6 +39,7 @@ export async function POST() {
             breed: true,
             gender: true,
             status: true,
+            birthDate: true,
             currentWeight: true,
             purpose: true,
           },
@@ -73,6 +75,7 @@ export async function POST() {
         }),
       ]);
 
+    const systemAlerts = await getSystemAlerts({ metrics });
     const rawIca = metrics.eficiencia.indiceConversionAlimenticia;
 
     const summary = {
@@ -84,6 +87,7 @@ export async function POST() {
       totalBirths: metrics.produccion.totalCrias,
       avgBirthsPerDelivery: Number(metrics.produccion.promedioCriasPorParto),
       ica: rawIca === null ? null : Number(rawIca),
+      reproductionAlerts: systemAlerts.summary,
     };
 
     const result = await analyzeProduction({

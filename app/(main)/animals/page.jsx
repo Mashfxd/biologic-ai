@@ -7,15 +7,59 @@ import {
   Edit,
   Trash2,
   Heart,
-  Bell,
   Search,
+  Sparkles,
+  AlertTriangle,
+  Clock,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import Card from '@/components/ui/Card';
 import {
+  CUY_MATING_MIN_AGE_DAYS,
+  TARGET_MAX_BIRTHS,
   getBreedsForSpecies,
-  isAnimalReadyForMating,
+  getMinMatingWeight,
 } from '@/lib/species-config.mjs';
+import { formatCalendarDate, getTodayInputValue } from '@/lib/dates.mjs';
+import { notifyDataChanged } from '@/lib/realtime-events';
+
+function renderMaternalBadge(maternal) {
+  if (!maternal) return null;
+
+  if (maternal.status === 'CYCLE_COMPLETE') {
+    return (
+      <span className="inline-flex items-center gap-1 bg-rose-100 dark:bg-rose-500/20 text-rose-700 dark:text-rose-300 text-[10px] px-2 py-0.5 rounded-full font-bold">
+        <AlertTriangle size={10} /> FIN CICLO · SACA
+      </span>
+    );
+  }
+
+  if (maternal.status === 'EARLY_CULL') {
+    return (
+      <span className="inline-flex items-center gap-1 bg-amber-100 dark:bg-amber-500/20 text-amber-800 dark:text-amber-300 text-[10px] px-2 py-0.5 rounded-full font-bold">
+        <AlertTriangle size={10} /> BAJO DESEMPEÑO · SACA
+      </span>
+    );
+  }
+
+  if (maternal.status === 'APPROACHING_END') {
+    return (
+      <span className="inline-flex items-center gap-1 bg-amber-100 dark:bg-amber-500/20 text-amber-700 dark:text-amber-300 text-[10px] px-2 py-0.5 rounded-full font-bold">
+        <Clock size={10} /> ÚLTIMO CICLO (4/5)
+      </span>
+    );
+  }
+
+  if (maternal.isElite) {
+    return (
+      <span className="inline-flex items-center gap-1 bg-emerald-100 dark:bg-emerald-500/20 text-emerald-700 dark:text-emerald-300 text-[10px] px-2 py-0.5 rounded-full font-bold">
+        <Sparkles size={10} /> SACA BUENAS CRÍAS
+      </span>
+    );
+  }
+
+  return null;
+}
 
 export default function AnimalsPage() {
   const [animals, setAnimals] = useState([]);
@@ -23,8 +67,6 @@ export default function AnimalsPage() {
   const [loading, setLoading] = useState(false);
   const [showModal, setShowModal] = useState(false);
   const [editingId, setEditingId] = useState(null);
-  const [showNotifications, setShowNotifications] = useState(false);
-  const [clearedAlerts, setClearedAlerts] = useState([]);
   const [errorMsg, setErrorMsg] = useState('');
 
   const modalTitleId = editingId ? 'editar-animal-title' : 'nuevo-animal-title';
@@ -64,7 +106,7 @@ export default function AnimalsPage() {
     setLoading(true);
 
     try {
-      const res = await fetch('/api/animals');
+      const res = await fetch('/api/animals', { cache: 'no-store' });
       const text = await res.text();
 
       if (!res.ok || !text) {
@@ -129,7 +171,8 @@ export default function AnimalsPage() {
       const data = await res.json().catch(() => ({}));
 
       if (res.ok) {
-        fetchAnimals();
+        await fetchAnimals();
+        notifyDataChanged('animals');
       } else {
         setErrorMsg(data.error || 'No se pudo eliminar el animal.');
       }
@@ -159,7 +202,8 @@ export default function AnimalsPage() {
 
       if (res.ok) {
         setShowModal(false);
-        fetchAnimals();
+        await fetchAnimals();
+        notifyDataChanged('animals');
       } else {
         const details = data.details
           ? Object.values(data.details).flat().join(' ')
@@ -171,14 +215,16 @@ export default function AnimalsPage() {
     }
   };
 
-  const alertasEmpadre = animals.filter((animal) => {
-    const apto = isAnimalReadyForMating(animal);
-    return apto && !clearedAlerts.includes(animal.id);
-  });
-
   const breedOptions = getBreedsForSpecies(formData.species);
   const hasCustomBreed =
-    formData.breed && !breedOptions.some((option) => option.value === formData.breed);
+    formData.breed &&
+    !breedOptions.some((option) => option.value === formData.breed);
+
+  const selectedMinWeight = getMinMatingWeight(
+    formData.breed || 'Otra',
+    formData.gender
+  );
+  const selectedMinAge = CUY_MATING_MIN_AGE_DAYS[formData.gender];
 
   const filteredAnimals = animals.filter((animal) => {
     const term = searchTerm.toLowerCase();
@@ -190,6 +236,8 @@ export default function AnimalsPage() {
           : animal.status === 'SOLD'
             ? 'vendido saca'
             : 'mortalidad fallecido muerto';
+    const matingKeywords = animal.mating?.eligible ? 'apto empadre' : '';
+    const maternalKeywords = animal.maternal?.label?.toLowerCase() || '';
 
     return (
       animal.name?.toLowerCase().includes(term) ||
@@ -200,7 +248,11 @@ export default function AnimalsPage() {
       animal.purpose?.toLowerCase().includes(term) ||
       animal.litterCode?.toLowerCase().includes(term) ||
       animal.currentWeight?.toString().includes(term) ||
-      visualStatus.includes(term)
+      animal.age?.label?.toLowerCase().includes(term) ||
+      formatCalendarDate(animal.birthDate).includes(term) ||
+      visualStatus.includes(term) ||
+      matingKeywords.includes(term) ||
+      maternalKeywords.includes(term)
     );
   });
 
@@ -210,98 +262,21 @@ export default function AnimalsPage() {
         <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between mb-6 gap-4">
           <div>
             <h3 className="text-xl font-bold text-slate-800 dark:text-white">
-              Inventario y Censo
+              Inventario y Censo de Cuyes
             </h3>
             <p className="text-sm text-slate-500 dark:text-slate-400 font-medium">
-              Gestiona camadas, genética y reproducción
+              Control de edad, partos (base 5), empadre estricto por raza y selección genética
             </p>
           </div>
 
-          <div className="flex w-full sm:w-auto items-center gap-3">
-            <div className="relative">
-              <button
-                type="button"
-                onClick={() => setShowNotifications(!showNotifications)}
-                aria-label={`Ver alertas de empadre. ${alertasEmpadre.length} alertas nuevas`}
-                aria-expanded={showNotifications}
-                aria-controls="panel-alertas-empadre"
-                className="p-3 bg-white dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300 rounded-xl hover:bg-slate-50 dark:hover:bg-slate-900 transition-all shadow-sm relative flex items-center justify-center focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500"
-              >
-                <Bell size={20} aria-hidden="true" focusable="false" />
-                {alertasEmpadre.length > 0 && (
-                  <span className="absolute -top-2 -right-2 bg-rose-500 text-white text-[10px] font-bold w-5 h-5 flex items-center justify-center rounded-full border-2 border-white shadow-sm animate-pulse">
-                    {alertasEmpadre.length}
-                  </span>
-                )}
-              </button>
-
-              {showNotifications && (
-                <div
-                  id="panel-alertas-empadre"
-                  className="absolute right-0 mt-3 w-80 bg-white dark:bg-slate-950 border border-slate-100 dark:border-slate-800 shadow-xl rounded-2xl z-50 overflow-hidden"
-                >
-                  <div className="p-4 bg-slate-50 dark:bg-slate-900 border-b border-slate-100 dark:border-slate-800 flex justify-between items-center">
-                    <h4 className="font-bold text-slate-800 dark:text-white text-sm">
-                      Alertas de Empadre
-                    </h4>
-                    {alertasEmpadre.length > 0 && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          const idsToClear = alertasEmpadre.map((animal) => animal.id);
-                          setClearedAlerts([...clearedAlerts, ...idsToClear]);
-                          setShowNotifications(false);
-                        }}
-                        className="text-xs text-slate-500 hover:text-rose-600 font-semibold flex items-center gap-1 transition-colors"
-                      >
-                        <Trash2 size={14} /> Borrar Todas
-                      </button>
-                    )}
-                  </div>
-                  <div className="max-h-72 overflow-y-auto">
-                    {alertasEmpadre.length > 0 ? (
-                      alertasEmpadre.map((animal) => (
-                        <div
-                          key={animal.id}
-                          className="p-4 border-b border-slate-50 dark:border-slate-800 hover:bg-slate-50 dark:hover:bg-slate-900 transition-colors"
-                        >
-                          <p className="text-sm text-slate-700 dark:text-slate-300 leading-tight mb-1">
-                            El animal{' '}
-                            <strong className="text-emerald-700 dark:text-emerald-400">
-                              {animal.name}
-                            </strong>{' '}
-                            ({animal.species}, {animal.gender}) ha alcanzado{' '}
-                            <strong>{animal.currentWeight}g</strong>.
-                          </p>
-                          <span className="text-[10px] font-bold text-pink-600 inline-flex items-center gap-1 bg-pink-50 dark:bg-pink-500/15 px-2 py-0.5 rounded-md">
-                            <Heart size={10} /> LISTO PARA REPRODUCCIÓN
-                          </span>
-                        </div>
-                      ))
-                    ) : (
-                      <div className="p-8 text-center flex flex-col items-center justify-center gap-2">
-                        <div className="w-12 h-12 bg-slate-50 dark:bg-slate-900 rounded-full flex items-center justify-center text-slate-300">
-                          <Bell size={24} />
-                        </div>
-                        <p className="text-slate-400 text-sm font-medium">
-                          No hay alertas nuevas.
-                        </p>
-                      </div>
-                    )}
-                  </div>
-                </div>
-              )}
-            </div>
-
-            <button
-              type="button"
-              onClick={handleOpenNewModal}
-              className="flex-1 sm:flex-none flex items-center justify-center gap-2 px-5 py-2.5 bg-emerald-600 text-white rounded-xl font-bold hover:bg-emerald-700 transition-all shadow-sm focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 focus-visible:ring-offset-2"
-            >
-              <PlusCircle size={20} aria-hidden="true" focusable="false" />
-              Nuevo Animal
-            </button>
-          </div>
+          <button
+            type="button"
+            onClick={handleOpenNewModal}
+            className="w-full sm:w-auto flex items-center justify-center gap-2 px-5 py-2.5 bg-emerald-600 text-white rounded-xl font-bold hover:bg-emerald-700 transition-all shadow-sm focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 focus-visible:ring-offset-2"
+          >
+            <PlusCircle size={20} aria-hidden="true" focusable="false" />
+            Nuevo Cuy
+          </button>
         </div>
 
         {errorMsg && !showModal && (
@@ -314,7 +289,7 @@ export default function AnimalsPage() {
         )}
 
         <div className="mb-4">
-          <div className="relative w-full sm:w-96">
+          <div className="relative w-full sm:w-[440px]">
             <Search
               className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400"
               size={16}
@@ -324,29 +299,32 @@ export default function AnimalsPage() {
               type="text"
               value={searchTerm}
               onChange={(e) => setSearchTerm(e.target.value)}
-              placeholder="Buscar por código, especie, raza, sexo, camada, peso o estado..."
+              placeholder="Buscar por arete, raza, edad, fecha, apto empadre, saca..."
               className="w-full pl-9 pr-4 py-2 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg text-sm outline-none focus:ring-2 focus:ring-emerald-500 text-slate-700 dark:text-slate-200 placeholder-slate-400"
             />
           </div>
         </div>
 
-        <div className="md:border md:border-slate-100 dark:md:border-slate-800 md:rounded-xl md:overflow-hidden bg-[#F8FAFC] dark:bg-slate-900 md:bg-white dark:md:bg-slate-950 p-2 md:p-0 rounded-xl transition-colors">
+        <div className="md:border md:border-slate-100 dark:md:border-slate-800 md:rounded-xl md:overflow-x-auto bg-[#F8FAFC] dark:bg-slate-900 md:bg-white dark:md:bg-slate-950 p-2 md:p-0 rounded-xl transition-colors">
           <table className="w-full text-left border-collapse">
             <thead className="hidden md:table-header-group bg-[#F8FAFC] dark:bg-slate-900 border-b border-slate-100 dark:border-slate-800">
               <tr>
-                <th className="px-6 py-4 text-xs font-bold text-slate-500 uppercase tracking-wider">
-                  ID / Genética
+                <th className="px-5 py-4 text-xs font-bold text-slate-500 uppercase tracking-wider">
+                  Arete / Genética
                 </th>
-                <th className="px-6 py-4 text-xs font-bold text-slate-500 uppercase tracking-wider">
-                  Camada / Sexo
+                <th className="px-5 py-4 text-xs font-bold text-slate-500 uppercase tracking-wider">
+                  Nacimiento / Edad
                 </th>
-                <th className="px-6 py-4 text-xs font-bold text-slate-500 uppercase tracking-wider">
-                  Peso (g)
+                <th className="px-5 py-4 text-xs font-bold text-slate-500 uppercase tracking-wider">
+                  Peso / Empadre
                 </th>
-                <th className="px-6 py-4 text-xs font-bold text-slate-500 uppercase tracking-wider">
+                <th className="px-5 py-4 text-xs font-bold text-slate-500 uppercase tracking-wider">
+                  Partos / Selección
+                </th>
+                <th className="px-5 py-4 text-xs font-bold text-slate-500 uppercase tracking-wider">
                   Estado
                 </th>
-                <th className="px-6 py-4 text-xs font-bold text-slate-500 uppercase tracking-wider text-right">
+                <th className="px-5 py-4 text-xs font-bold text-slate-500 uppercase tracking-wider text-right">
                   Acciones
                 </th>
               </tr>
@@ -354,72 +332,127 @@ export default function AnimalsPage() {
             <tbody className="flex flex-col md:table-row-group gap-4 md:gap-0">
               {filteredAnimals.length > 0 ? (
                 filteredAnimals.map((animal) => {
-                  const apto = isAnimalReadyForMating(animal);
+                  const apto = Boolean(animal.mating?.eligible);
+                  const maternal = animal.maternal;
+                  const isCullAlert =
+                    maternal?.status === 'CYCLE_COMPLETE' ||
+                    maternal?.status === 'EARLY_CULL';
 
                   return (
                     <tr
                       key={animal.id}
                       className={cn(
                         'flex flex-col md:table-row transition-colors border md:border-0 md:border-b rounded-xl md:rounded-none p-4 md:p-0 shadow-sm md:shadow-none',
-                        apto
-                          ? 'bg-pink-50/30 border-pink-200 md:border-slate-100 dark:bg-pink-900/10 dark:border-pink-900/30'
-                          : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800 md:border-slate-100 dark:md:border-slate-800 md:hover:bg-slate-50/50 dark:md:hover:bg-slate-800/50'
+                        isCullAlert
+                          ? 'bg-rose-50/30 border-rose-200 md:border-slate-100 dark:bg-rose-900/10 dark:border-rose-900/30'
+                          : apto
+                            ? 'bg-pink-50/30 border-pink-200 md:border-slate-100 dark:bg-pink-900/10 dark:border-pink-900/30'
+                            : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800 md:border-slate-100 dark:md:border-slate-800 md:hover:bg-slate-50/50 dark:md:hover:bg-slate-800/50'
                       )}
                     >
-                      <td className="md:px-6 md:py-4 flex items-center justify-between md:table-cell border-b border-slate-50 dark:border-slate-800 md:border-none pb-3 md:pb-0 mb-3 md:mb-0">
+                      {/* Arete / Genética */}
+                      <td className="md:px-5 md:py-4 flex items-center justify-between md:table-cell border-b border-slate-50 dark:border-slate-800 md:border-none pb-3 md:pb-0 mb-3 md:mb-0">
                         <span className="md:hidden text-[10px] font-bold text-slate-400 uppercase">
-                          ID / Genética
+                          Arete / Genética
                         </span>
                         <div className="flex items-center gap-3">
                           <div className="hidden md:flex w-8 h-8 rounded-full bg-emerald-50 dark:bg-emerald-900/20 items-center justify-center text-emerald-600 shrink-0">
                             <PawPrint size={16} />
                           </div>
                           <div className="flex flex-col items-end md:items-start">
-                            <span className="font-bold text-slate-800 dark:text-slate-100 text-right md:text-left">
+                            <span className="font-bold text-slate-800 dark:text-slate-100">
                               {animal.name}
                             </span>
                             <span className="text-xs text-slate-500 dark:text-slate-400">
-                              {animal.species} - {animal.breed}
+                              Raza {animal.breed} ·{' '}
+                              <span
+                                className={cn(
+                                  'font-bold',
+                                  animal.gender === 'HEMBRA'
+                                    ? 'text-pink-500'
+                                    : 'text-blue-500'
+                                )}
+                              >
+                                {animal.gender}
+                              </span>
                             </span>
+                            {animal.litterCode && (
+                              <span className="text-[10px] text-slate-400">
+                                Camada: {animal.litterCode}
+                              </span>
+                            )}
                           </div>
                         </div>
                       </td>
-                      <td className="md:px-6 md:py-4 flex items-center justify-between md:table-cell border-b border-slate-50 dark:border-slate-800 md:border-none pb-3 md:pb-0 mb-3 md:mb-0">
+
+                      {/* Nacimiento / Edad */}
+                      <td className="md:px-5 md:py-4 flex items-center justify-between md:table-cell border-b border-slate-50 dark:border-slate-800 md:border-none pb-3 md:pb-0 mb-3 md:mb-0">
                         <span className="md:hidden text-[10px] font-bold text-slate-400 uppercase">
-                          Camada / Sexo
+                          Nacimiento / Edad
                         </span>
                         <div className="flex flex-col items-end md:items-start">
-                          <span className="text-sm font-semibold text-slate-700 dark:text-slate-300">
-                            {animal.litterCode || 'Sin Camada'}
+                          <span className="font-mono text-sm font-bold text-slate-800 dark:text-slate-100">
+                            {animal.age?.label || '—'}
                           </span>
-                          <span
-                            className={cn(
-                              'text-xs font-bold',
-                              animal.gender === 'HEMBRA'
-                                ? 'text-pink-500'
-                                : 'text-blue-500'
-                            )}
-                          >
-                            {animal.gender}
+                          <span className="text-xs text-slate-500 dark:text-slate-400">
+                            Nac: {formatCalendarDate(animal.birthDate)}
                           </span>
                         </div>
                       </td>
-                      <td className="md:px-6 md:py-4 flex items-center justify-between md:table-cell border-b border-slate-50 dark:border-slate-800 md:border-none pb-3 md:pb-0 mb-3 md:mb-0">
+
+                      {/* Peso / Empadre Estricto */}
+                      <td className="md:px-5 md:py-4 flex items-center justify-between md:table-cell border-b border-slate-50 dark:border-slate-800 md:border-none pb-3 md:pb-0 mb-3 md:mb-0">
                         <span className="md:hidden text-[10px] font-bold text-slate-400 uppercase">
-                          Peso Actual
+                          Peso / Empadre
                         </span>
                         <div className="flex flex-col items-end md:items-start gap-1">
-                          <span className="font-mono text-sm font-bold text-amber-600">
+                          <span className="font-mono text-sm font-bold text-amber-600 dark:text-amber-400">
                             {animal.currentWeight} g
                           </span>
-                          {apto && (
-                            <span className="flex items-center gap-1 bg-pink-100 dark:bg-pink-500/20 text-pink-700 dark:text-pink-300 text-[10px] px-2 py-0.5 rounded-full font-bold">
+                          {apto ? (
+                            <span
+                              title={`Cumple empadre estricto: mín. ${animal.mating?.minWeight} g y ${animal.mating?.minAgeDays} días`}
+                              className="inline-flex items-center gap-1 bg-pink-100 dark:bg-pink-500/20 text-pink-700 dark:text-pink-300 text-[10px] px-2 py-0.5 rounded-full font-bold"
+                            >
                               <Heart size={10} /> APTO EMPADRE
+                            </span>
+                          ) : maternal?.inLactationRest ? (
+                            <span className="inline-flex items-center gap-1 bg-sky-100 dark:bg-sky-500/20 text-sky-700 dark:text-sky-300 text-[10px] px-2 py-0.5 rounded-full font-bold">
+                              <Clock size={10} /> LACTANCIA ({maternal.lactationDaysRemaining}d)
+                            </span>
+                          ) : (
+                            <span className="text-[10px] text-slate-400">
+                              Mín. {animal.mating?.minWeight} g · {animal.mating?.minAgeDays}d
                             </span>
                           )}
                         </div>
                       </td>
-                      <td className="md:px-6 md:py-4 flex items-center justify-between md:table-cell border-b border-slate-50 dark:border-slate-800 md:border-none pb-3 md:pb-0 mb-3 md:mb-0">
+
+                      {/* Partos / Selección */}
+                      <td className="md:px-5 md:py-4 flex items-center justify-between md:table-cell border-b border-slate-50 dark:border-slate-800 md:border-none pb-3 md:pb-0 mb-3 md:mb-0">
+                        <span className="md:hidden text-[10px] font-bold text-slate-400 uppercase">
+                          Partos / Selección
+                        </span>
+                        {animal.gender === 'HEMBRA' && maternal ? (
+                          <div className="flex flex-col items-end md:items-start gap-1">
+                            <span className="font-mono text-xs font-bold text-slate-700 dark:text-slate-200">
+                              {maternal.partosCount} / {TARGET_MAX_BIRTHS} partos
+                              {maternal.avgBornAlive !== null && (
+                                <span className="font-sans font-normal text-slate-500 dark:text-slate-400">
+                                  {' '}
+                                  · {maternal.avgBornAlive} crías/p
+                                </span>
+                              )}
+                            </span>
+                            {renderMaternalBadge(maternal)}
+                          </div>
+                        ) : (
+                          <span className="text-xs text-slate-400">No aplica (Macho)</span>
+                        )}
+                      </td>
+
+                      {/* Estado */}
+                      <td className="md:px-5 md:py-4 flex items-center justify-between md:table-cell border-b border-slate-50 dark:border-slate-800 md:border-none pb-3 md:pb-0 mb-3 md:mb-0">
                         <span className="md:hidden text-[10px] font-bold text-slate-400 uppercase">
                           Estado
                         </span>
@@ -449,7 +482,9 @@ export default function AnimalsPage() {
                           </span>
                         </div>
                       </td>
-                      <td className="md:px-6 md:py-4 flex items-center justify-between md:table-cell pt-1 md:pt-0">
+
+                      {/* Acciones */}
+                      <td className="md:px-5 md:py-4 flex items-center justify-between md:table-cell pt-1 md:pt-0">
                         <span className="md:hidden text-[10px] font-bold text-slate-400 uppercase">
                           Acciones
                         </span>
@@ -478,14 +513,14 @@ export default function AnimalsPage() {
               ) : (
                 <tr>
                   <td
-                    colSpan="5"
+                    colSpan="6"
                     className="px-6 py-8 text-center text-slate-400 font-medium"
                   >
                     {loading
                       ? 'Cargando registros...'
                       : searchTerm
-                        ? 'No se encontraron animales.'
-                        : 'No hay animales registrados.'}
+                        ? 'No se encontraron cuyes.'
+                        : 'No hay cuyes registrados.'}
                   </td>
                 </tr>
               )}
@@ -510,7 +545,7 @@ export default function AnimalsPage() {
                 id={modalTitleId}
                 className="font-bold text-lg text-slate-800 dark:text-white"
               >
-                {editingId ? 'Editar Registro' : 'Registrar Nuevo Animal'}
+                {editingId ? 'Editar Registro' : 'Registrar Nuevo Cuy'}
               </h3>
               <button
                 type="button"
@@ -535,14 +570,14 @@ export default function AnimalsPage() {
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                   <div className="sm:col-span-2">
                     <label className="block text-xs font-bold text-slate-500 dark:text-slate-400 uppercase mb-1">
-                      ID / Código Identificador
+                      N° Arete / Código Identificador
                     </label>
                     <input
                       ref={firstModalFieldRef}
                       required
                       type="text"
                       className="w-full px-3 py-2 border border-slate-200 dark:border-slate-800 dark:bg-slate-900 rounded-lg outline-none focus:border-emerald-500"
-                      placeholder="Ej: LOTE-A-01"
+                      placeholder="Ej: 35622 o LOTE-A-01"
                       value={formData.name}
                       onChange={(e) =>
                         setFormData({ ...formData, name: e.target.value })
@@ -620,6 +655,7 @@ export default function AnimalsPage() {
                     <input
                       required
                       type="date"
+                      max={getTodayInputValue()}
                       className="w-full px-3 py-2 border border-slate-200 dark:border-slate-800 dark:bg-slate-900 rounded-lg outline-none focus:border-emerald-500 text-sm"
                       value={formData.birthDate}
                       onChange={(e) =>
@@ -636,8 +672,9 @@ export default function AnimalsPage() {
                       type="number"
                       step="1"
                       min="1"
+                      max="5000"
                       className="w-full px-3 py-2 border border-slate-200 dark:border-slate-800 dark:bg-slate-900 rounded-lg outline-none focus:border-emerald-500"
-                      placeholder="Ej: 850"
+                      placeholder="Ej: 750"
                       value={formData.currentWeight}
                       onChange={(e) =>
                         setFormData({
@@ -681,7 +718,15 @@ export default function AnimalsPage() {
                     </select>
                   </div>
                 </div>
-                <div className="pt-6 flex flex-col sm:flex-row justify-end gap-3 border-t border-slate-100 dark:border-slate-800 mt-6">
+
+                <p className="text-[11px] text-slate-500 dark:text-slate-400 bg-slate-50 dark:bg-slate-900/70 p-2.5 rounded-lg border border-slate-100 dark:border-slate-800">
+                  Criterio estricto de empadre para{' '}
+                  <strong>{formData.breed || 'esta raza'}</strong> ({formData.gender}):{' '}
+                  <strong>≥ {selectedMinWeight} g</strong>,{' '}
+                  <strong>≥ {selectedMinAge} días</strong>, sano, &lt; 5 partos y sin lactancia activa.
+                </p>
+
+                <div className="pt-4 flex flex-col sm:flex-row justify-end gap-3 border-t border-slate-100 dark:border-slate-800">
                   <button
                     type="button"
                     onClick={() => setShowModal(false)}

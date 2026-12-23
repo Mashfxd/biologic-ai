@@ -3,6 +3,7 @@ import React, { useState, useEffect } from 'react';
 import { PlusCircle, Calendar, X, Edit, Trash2, Search } from 'lucide-react';
 import Card from '@/components/ui/Card';
 import { formatCalendarDate, getTodayInputValue } from '@/lib/dates.mjs';
+import { notifyDataChanged } from '@/lib/realtime-events';
 
 export default function FeedingPage() {
   const [records, setRecords] = useState([]);
@@ -86,6 +87,7 @@ export default function FeedingPage() {
       }
 
       fetchRecords();
+      notifyDataChanged('feeding');
     } catch {
       setErrorMsg('Error de conexión con el servidor.');
     }
@@ -123,6 +125,7 @@ export default function FeedingPage() {
 
       setShowModal(false);
       fetchRecords();
+      notifyDataChanged('feeding');
     } catch (error) {
       console.error('Error al guardar alimentación:', error);
       setErrorMsg('Error de conexión con el servidor.');

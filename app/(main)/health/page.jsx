@@ -3,6 +3,7 @@ import React, { useState, useEffect } from 'react';
 import { PlusCircle, Calendar, X, Edit, Trash2, Search } from 'lucide-react';
 import Card from '@/components/ui/Card';
 import { formatCalendarDate, getTodayInputValue } from '@/lib/dates.mjs';
+import { notifyDataChanged } from '@/lib/realtime-events';
 
 export default function HealthPage() {
   const [records, setRecords] = useState([]);
@@ -98,6 +99,7 @@ export default function HealthPage() {
       }
 
       fetchRecords();
+      notifyDataChanged('health');
     } catch {
       setErrorMsg('Error de conexión con el servidor.');
     }
@@ -138,6 +140,7 @@ export default function HealthPage() {
       setShowModal(false);
       fetchRecords();
       fetchAnimals();
+      notifyDataChanged('health');
     } catch (error) {
       console.error('Error al guardar salud:', error);
       setErrorMsg('Error de conexión con el servidor.');
