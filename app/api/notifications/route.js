@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
-import prisma from '@/lib/prisma';
 import { requireAuth } from '@/lib/auth';
+import { getSystemAlerts } from '@/lib/alerts-server';
 import { handleApiError } from '@/lib/api-errors';
 
 export async function GET() {
@@ -8,25 +8,16 @@ export async function GET() {
   if (response) return response;
 
   try {
-    const recentAlerts = await prisma.healthLog.findMany({
-      take: 5,
-      orderBy: [{ date: 'desc' }, { id: 'desc' }],
-      include: {
-        animal: {
-          select: {
-            id: true,
-            name: true,
-            litterCode: true,
-          },
-        },
+    const data = await getSystemAlerts();
+    return NextResponse.json(data, {
+      headers: {
+        'Cache-Control': 'no-store',
       },
     });
-
-    return NextResponse.json({ alertasRecientes: recentAlerts });
   } catch (error) {
     return handleApiError(error, {
       route: 'GET /api/notifications',
-      fallbackMessage: 'No se pudieron cargar las notificaciones',
+      fallbackMessage: 'No se pudieron cargar las alertas del sistema',
     });
   }
 }

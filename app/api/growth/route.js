@@ -3,6 +3,7 @@ import { NextResponse } from 'next/server';
 import prisma from '@/lib/prisma';
 import { growthLogSchema } from '@/lib/validations';
 import { requireAuth } from '@/lib/auth';
+import { toCalendarDateUTC } from '@/lib/dates.mjs';
 import { handleApiError } from '@/lib/api-errors';
 
 const animalSelect = {
@@ -57,6 +58,19 @@ export async function POST(req) {
 
     const record = await prisma.$transaction(
       async (tx) => {
+        const animal = await tx.animal.findUnique({
+          where: { id: data.animal_id },
+          select: { id: true, birthDate: true },
+        });
+
+        if (!animal) {
+          throw new Error('ANIMAL_NOT_FOUND');
+        }
+
+        if (data.date < toCalendarDateUTC(animal.birthDate)) {
+          throw new Error('DATE_BEFORE_BIRTH');
+        }
+
         const createdRecord = await tx.growthLog.create({
           data: {
             animal_id: data.animal_id,
@@ -115,6 +129,19 @@ export async function PUT(req) {
 
     const record = await prisma.$transaction(
       async (tx) => {
+        const animal = await tx.animal.findUnique({
+          where: { id: data.animal_id },
+          select: { id: true, birthDate: true },
+        });
+
+        if (!animal) {
+          throw new Error('ANIMAL_NOT_FOUND');
+        }
+
+        if (data.date < toCalendarDateUTC(animal.birthDate)) {
+          throw new Error('DATE_BEFORE_BIRTH');
+        }
+
         const previousRecord = await tx.growthLog.findUnique({
           where: { id },
           select: { animal_id: true },

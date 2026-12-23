@@ -3,8 +3,13 @@ import prisma from '@/lib/prisma';
 import { requireAuth } from '@/lib/auth';
 import { animalSchema } from '@/lib/validations';
 import { syncAnimalCurrentWeight } from '@/lib/animal-weight.mjs';
-import { getTodayCalendarDateUTC } from '@/lib/dates.mjs';
-import { isAnimalReadyForMating } from '@/lib/species-config.mjs';
+import {
+  getTodayCalendarDateUTC,
+} from '@/lib/dates.mjs';
+import {
+  evaluateAnimalMatingEligibility,
+  isAnimalReadyForMating,
+} from '@/lib/species-config.mjs';
 import { handleApiError } from '@/lib/api-errors';
 
 export async function GET() {
@@ -12,11 +17,47 @@ export async function GET() {
   if (response) return response;
 
   try {
+    const today = getTodayCalendarDateUTC();
     const animals = await prisma.animal.findMany({
       orderBy: { createdAt: 'desc' },
+      include: {
+        partosComoMadre: {
+          orderBy: [{ birthDate: 'asc' }, { id: 'asc' }],
+          select: {
+            id: true,
+            birthDate: true,
+            bornAlive: true,
+            bornDead: true,
+            avgBirthWeight: true,
+            weaningDate: true,
+          },
+        },
+      },
     });
 
-    return NextResponse.json(animals);
+    const enriched = animals.map(({ partosComoMadre, ...animal }) => {
+      const mating = evaluateAnimalMatingEligibility(
+        animal,
+        partosComoMadre,
+        today
+      );
+
+      return {
+        ...animal,
+        readyForMating: mating.eligible,
+        age: mating.age,
+        partosCount: mating.maternal?.partosCount ?? 0,
+        maternal: mating.maternal,
+        mating: {
+          eligible: mating.eligible,
+          reasons: mating.reasons,
+          minWeight: mating.minWeight,
+          minAgeDays: mating.minAgeDays,
+        },
+      };
+    });
+
+    return NextResponse.json(enriched);
   } catch (error) {
     return handleApiError(error, {
       route: 'GET /api/animals',
@@ -45,7 +86,7 @@ export async function POST(req) {
 
     const data = parsed.data;
     const initialWeighDate = getTodayCalendarDateUTC();
-    const readyForMating = isAnimalReadyForMating(data);
+    const readyForMating = isAnimalReadyForMating(data, [], initialWeighDate);
 
     const newAnimal = await prisma.animal.create({
       data: {
@@ -102,7 +143,20 @@ export async function PUT(req) {
 
     const updatedAnimal = await prisma.$transaction(
       async (tx) => {
-        const previous = await tx.animal.findUnique({ where: { id } });
+        const previous = await tx.animal.findUnique({
+          where: { id },
+          include: {
+            partosComoMadre: {
+              select: {
+                birthDate: true,
+                bornAlive: true,
+                bornDead: true,
+                avgBirthWeight: true,
+                weaningDate: true,
+              },
+            },
+          },
+        });
         if (!previous) {
           throw new Error('ANIMAL_NOT_FOUND');
         }
@@ -135,7 +189,10 @@ export async function PUT(req) {
             status: data.status,
             purpose: data.purpose || 'Engorde',
             litterCode: data.litterCode || null,
-            readyForMating: isAnimalReadyForMating(data),
+            readyForMating: isAnimalReadyForMating(
+              data,
+              previous.partosComoMadre || []
+            ),
             currentWeight: data.currentWeight,
           },
         });
@@ -204,7 +261,6 @@ export async function DELETE(req) {
           throw new Error('ANIMAL_HAS_HISTORY');
         }
 
-        // Only the automatic initial weighing exists: safe to remove both cleanly.
         if (counts.growth_logs === 1) {
           await tx.growthLog.deleteMany({ where: { animal_id: id } });
         }

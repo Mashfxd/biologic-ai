@@ -6,6 +6,7 @@ import {
   Weight, Activity, X, Save, AlertCircle, Loader2, Edit, Trash2,
 } from 'lucide-react';
 import { formatCalendarDate } from '@/lib/dates.mjs';
+import { notifyDataChanged } from '@/lib/realtime-events';
 
 const initialFormData = {
   poza: '',
@@ -121,6 +122,7 @@ export default function ProductionPage() {
       }
 
       await fetchProduction();
+      notifyDataChanged('production');
     } catch (error) {
       console.error('Error al eliminar producción:', error);
       setErrorMsg('Error de conexión con el servidor.');
@@ -157,6 +159,7 @@ export default function ProductionPage() {
       setEditingId(null);
       setFormData(initialFormData);
       await fetchProduction();
+      notifyDataChanged('production');
     } catch (error) {
       console.error('Error al guardar producción:', error);
       setErrorMsg('Error de conexión con el servidor.');
@@ -382,7 +385,14 @@ export default function ProductionPage() {
                 <tr key={record.id} className="block md:table-row bg-white dark:bg-slate-900 md:hover:bg-slate-50 dark:md:hover:bg-slate-800/50 transition-colors border border-slate-200 dark:border-slate-800 md:border-0 rounded-xl md:rounded-none p-4 md:p-0 mb-4 md:mb-0 shadow-sm md:shadow-none">
                   <td className="flex md:table-cell justify-between items-center md:px-6 md:py-4 border-b border-slate-50 dark:border-slate-800 md:border-none py-2 md:py-0">
                     <span className="md:hidden text-[10px] font-bold text-slate-400 uppercase">Poza</span>
-                    <span className="font-black text-slate-700 dark:text-slate-200">{record.poza}</span>
+                    <div className="flex flex-col md:items-start items-end gap-1">
+                      <span className="font-black text-slate-700 dark:text-slate-200">{record.poza}</span>
+                      {record.birthNumber && (
+                        <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300">
+                          Parto #{record.birthNumber} / 5
+                        </span>
+                      )}
+                    </div>
                   </td>
 
                   <td className="flex md:table-cell justify-between items-center md:px-6 md:py-4 border-b border-slate-50 dark:border-slate-800 md:border-none py-2 md:py-0">
@@ -397,7 +407,14 @@ export default function ProductionPage() {
                     <span className="md:hidden text-[10px] font-bold text-slate-400 uppercase">Datos del Parto</span>
                     <div className="flex flex-col md:items-start items-end text-right md:text-left">
                       <span className="text-sm font-bold text-slate-800 dark:text-slate-200">{formatCalendarDate(record.birthDate)}</span>
-                      <span className="text-xs font-medium text-slate-500">{record.bornAlive} crías vivas</span>
+                      <span className="text-xs font-medium text-slate-500">
+                        {record.bornAlive} vivas{record.bornDead > 0 ? ` · ${record.bornDead} muertas` : ''}
+                      </span>
+                      {record.weaningDate && (
+                        <span className="text-[10px] text-orange-600 dark:text-orange-400 font-semibold">
+                          Destete: {formatCalendarDate(record.weaningDate)}
+                        </span>
+                      )}
                     </div>
                   </td>
 

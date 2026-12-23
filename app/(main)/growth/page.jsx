@@ -3,6 +3,7 @@ import React, { useState, useEffect } from 'react';
 import { PlusCircle, Calendar, X, Edit, Trash2, Weight, Search } from 'lucide-react';
 import Card from '@/components/ui/Card';
 import { formatCalendarDate, getTodayInputValue } from '@/lib/dates.mjs';
+import { notifyDataChanged } from '@/lib/realtime-events';
 
 export default function GrowthPage() {
   const [records, setRecords] = useState([]);
@@ -87,6 +88,7 @@ export default function GrowthPage() {
 
       fetchRecords();
       fetchAnimals();
+      notifyDataChanged('growth');
     } catch (error) {
       console.error('Error al eliminar crecimiento:', error);
       setErrorMsg('Error de conexión con el servidor.');
@@ -126,6 +128,7 @@ export default function GrowthPage() {
       setShowModal(false);
       fetchRecords();
       fetchAnimals();
+      notifyDataChanged('growth');
     } catch (error) {
       console.error('Error al guardar crecimiento:', error);
       setErrorMsg('Error de conexión con el servidor.');

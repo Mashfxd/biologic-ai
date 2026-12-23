@@ -20,6 +20,56 @@ import {
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { formatCalendarDate } from '@/lib/dates.mjs';
+import { DATA_CHANGED_EVENT } from '@/lib/realtime-events';
+
+const ALERT_FILTER_TABS = [
+  { key: 'ALL', label: 'Todas' },
+  { key: 'HEALTH', label: 'Sanidad' },
+  { key: 'CULLING', label: 'Saca' },
+  { key: 'WEANING', label: 'Destete' },
+  { key: 'MATING', label: 'Empadre' },
+  { key: 'SELECTION', label: 'Destacadas' },
+];
+
+const CATEGORY_BADGES = {
+  HEALTH: {
+    label: 'Sanidad',
+    className:
+      'bg-rose-100 text-rose-700 dark:bg-rose-500/20 dark:text-rose-300',
+  },
+  CULLING: {
+    label: 'Ciclo / Saca',
+    className:
+      'bg-amber-100 text-amber-700 dark:bg-amber-500/20 dark:text-amber-300',
+  },
+  WEANING: {
+    label: 'Destete',
+    className:
+      'bg-orange-100 text-orange-700 dark:bg-orange-500/20 dark:text-orange-300',
+  },
+  SELECTION: {
+    label: 'Selección',
+    className:
+      'bg-emerald-100 text-emerald-700 dark:bg-emerald-500/20 dark:text-emerald-300',
+  },
+  MATING: {
+    label: 'Empadre',
+    className:
+      'bg-pink-100 text-pink-700 dark:bg-pink-500/20 dark:text-pink-300',
+  },
+  FARM: {
+    label: 'Granja',
+    className:
+      'bg-purple-100 text-purple-700 dark:bg-purple-500/20 dark:text-purple-300',
+  },
+};
+
+const SEVERITY_DOT = {
+  CRITICAL: 'bg-rose-500',
+  WARNING: 'bg-amber-500',
+  POSITIVE: 'bg-emerald-500',
+  INFO: 'bg-pink-500',
+};
 
 const SidebarItem = ({ icon: Icon, label, href, active, onClick }) => (
   <Link
@@ -42,7 +92,11 @@ export default function DashboardLayout({ children }) {
   const [currentUser, setCurrentUser] = useState(null);
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
   const [showNotifications, setShowNotifications] = useState(false);
-  const [notifications, setNotifications] = useState([]);
+  const [alertFilter, setAlertFilter] = useState('ALL');
+  const [alertsPayload, setAlertsPayload] = useState({
+    alerts: [],
+    counts: { total: 0, critical: 0, warning: 0, positive: 0, info: 0 },
+  });
   const [notificationError, setNotificationError] = useState(false);
   const [isDarkMode, setIsDarkMode] = useState(false);
 
@@ -103,10 +157,22 @@ export default function DashboardLayout({ children }) {
   const loadNotifications = useCallback(async (signal) => {
     setNotificationError(false);
     try {
-      const res = await fetch('/api/notifications', { signal });
+      const res = await fetch('/api/notifications', {
+        signal,
+        cache: 'no-store',
+      });
       if (!res.ok) throw new Error('No se pudieron cargar las alertas');
       const data = await res.json();
-      setNotifications(data.alertasRecientes || []);
+      setAlertsPayload({
+        alerts: Array.isArray(data.alerts) ? data.alerts : [],
+        counts: data.counts || {
+          total: 0,
+          critical: 0,
+          warning: 0,
+          positive: 0,
+          info: 0,
+        },
+      });
     } catch (error) {
       if (error?.name !== 'AbortError') {
         setNotificationError(true);
@@ -117,7 +183,30 @@ export default function DashboardLayout({ children }) {
   useEffect(() => {
     const controller = new AbortController();
     loadNotifications(controller.signal);
-    return () => controller.abort();
+
+    const handleDataChanged = () => {
+      loadNotifications();
+    };
+
+    const handleWindowFocus = () => {
+      loadNotifications();
+    };
+
+    const intervalId = setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        loadNotifications();
+      }
+    }, 30000);
+
+    window.addEventListener(DATA_CHANGED_EVENT, handleDataChanged);
+    window.addEventListener('focus', handleWindowFocus);
+
+    return () => {
+      controller.abort();
+      clearInterval(intervalId);
+      window.removeEventListener(DATA_CHANGED_EVENT, handleDataChanged);
+      window.removeEventListener('focus', handleWindowFocus);
+    };
   }, [pathname, loadNotifications]);
 
   const handleToggleNotifications = () => {
@@ -149,6 +238,13 @@ export default function DashboardLayout({ children }) {
   };
 
   if (!currentUser) return null;
+
+  const totalAlerts = alertsPayload.counts?.total || 0;
+  const criticalAlerts = alertsPayload.counts?.critical || 0;
+  const filteredAlerts =
+    alertFilter === 'ALL'
+      ? alertsPayload.alerts
+      : alertsPayload.alerts.filter((item) => item.category === alertFilter);
 
   return (
     <div className="flex h-screen bg-slate-50 dark:bg-slate-900 font-sans overflow-hidden transition-colors duration-300">
@@ -322,14 +418,21 @@ export default function DashboardLayout({ children }) {
               <button
                 type="button"
                 onClick={handleToggleNotifications}
-                aria-label="Ver notificaciones"
+                aria-label={`Ver alertas del sistema. ${totalAlerts} alertas activas`}
                 aria-expanded={showNotifications}
                 aria-controls="panel-notificaciones"
-                className="p-2 text-slate-400 hover:bg-slate-50 dark:hover:bg-slate-800 rounded-lg relative transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500"
+                className="p-2 text-slate-500 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-lg relative transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500"
               >
                 <Bell size={20} aria-hidden="true" focusable="false" />
-                {!notificationError && notifications.length > 0 && (
-                  <span className="absolute top-1.5 right-1.5 w-2 h-2 bg-rose-500 rounded-full" />
+                {!notificationError && totalAlerts > 0 && (
+                  <span
+                    className={cn(
+                      'absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 text-[10px] font-bold text-white rounded-full flex items-center justify-center shadow-sm',
+                      criticalAlerts > 0 ? 'bg-rose-500 animate-pulse' : 'bg-emerald-600'
+                    )}
+                  >
+                    {totalAlerts > 99 ? '99+' : totalAlerts}
+                  </span>
                 )}
               </button>
 
@@ -343,48 +446,115 @@ export default function DashboardLayout({ children }) {
                   <div
                     id="panel-notificaciones"
                     role="region"
-                    aria-label="Notificaciones"
-                    className="absolute right-0 mt-2 w-72 bg-white dark:bg-slate-900 rounded-xl shadow-2xl border border-slate-100 dark:border-slate-800 z-50 overflow-hidden"
+                    aria-label="Centro de alertas del sistema"
+                    className="absolute right-0 mt-2 w-80 sm:w-96 bg-white dark:bg-slate-900 rounded-2xl shadow-2xl border border-slate-200 dark:border-slate-800 z-50 overflow-hidden"
                   >
-                    <div className="p-4 border-b border-slate-100 dark:border-slate-800 flex justify-between items-center">
-                      <h4 className="text-sm font-bold text-slate-800 dark:text-white">
-                        Notificaciones
-                      </h4>
-                      <span className="text-[10px] bg-rose-100 text-rose-600 dark:bg-rose-500/20 dark:text-rose-400 px-2 py-0.5 rounded-full font-bold">
-                        {notificationError
-                          ? 'Sin datos'
-                          : `${notifications.length} registros`}
+                    <div className="p-4 border-b border-slate-100 dark:border-slate-800 flex justify-between items-center bg-slate-50/60 dark:bg-slate-950/60">
+                      <div>
+                        <h4 className="text-sm font-bold text-slate-800 dark:text-white flex items-center gap-2">
+                          Alertas del Sistema
+                          <span className="inline-flex items-center gap-1 text-[9px] font-bold uppercase text-emerald-600 dark:text-emerald-400">
+                            <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
+                            En vivo
+                          </span>
+                        </h4>
+                      </div>
+                      <span
+                        className={cn(
+                          'text-[10px] px-2 py-0.5 rounded-full font-bold',
+                          criticalAlerts > 0
+                            ? 'bg-rose-100 text-rose-600 dark:bg-rose-500/20 dark:text-rose-400'
+                            : 'bg-emerald-100 text-emerald-700 dark:bg-emerald-500/20 dark:text-emerald-300'
+                        )}
+                      >
+                        {notificationError ? 'Sin conexión' : `${totalAlerts} activas`}
                       </span>
                     </div>
-                    <div className="max-h-64 overflow-y-auto">
+
+                    <div className="px-3 py-2 border-b border-slate-100 dark:border-slate-800 flex gap-1.5 overflow-x-auto">
+                      {ALERT_FILTER_TABS.map((tab) => {
+                        const count =
+                          tab.key === 'ALL'
+                            ? totalAlerts
+                            : alertsPayload.counts?.byCategory?.[tab.key] || 0;
+                        return (
+                          <button
+                            key={tab.key}
+                            type="button"
+                            onClick={() => setAlertFilter(tab.key)}
+                            className={cn(
+                              'px-2.5 py-1 rounded-lg text-[10px] font-bold whitespace-nowrap transition-colors',
+                              alertFilter === tab.key
+                                ? 'bg-emerald-600 text-white'
+                                : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700'
+                            )}
+                          >
+                            {tab.label} ({count})
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    <div className="max-h-80 overflow-y-auto divide-y divide-slate-100 dark:divide-slate-800">
                       {notificationError ? (
-                        <p className="p-4 text-sm text-slate-600 dark:text-slate-300">
+                        <p className="p-4 text-xs text-slate-600 dark:text-slate-300">
                           No se pudieron cargar las alertas. Vuelve a abrir el panel para reintentar.
                         </p>
-                      ) : notifications.length === 0 ? (
-                        <p className="p-4 text-sm text-slate-500 dark:text-slate-400">
-                          Sin registros de salud recientes.
+                      ) : filteredAlerts.length === 0 ? (
+                        <p className="p-6 text-center text-xs text-slate-500 dark:text-slate-400">
+                          Sin alertas activas en esta categoría.
                         </p>
                       ) : (
-                        notifications.map((notification) => (
-                          <div
-                            key={notification.id}
-                            className="p-4 border-b border-slate-100 dark:border-slate-800"
-                          >
-                            <p className="text-xs font-bold text-slate-800 dark:text-slate-100">
-                              {notification.animal?.name}: {notification.diagnostic}
-                            </p>
-                            <p className="text-xs text-slate-500 dark:text-slate-400">
-                              {notification.treatment}
-                            </p>
-                            <time
-                              className="text-[11px] text-slate-400 dark:text-slate-500"
-                              dateTime={notification.date}
+                        filteredAlerts.map((alert) => {
+                          const cat = CATEGORY_BADGES[alert.category] || {
+                            label: alert.category,
+                            className:
+                              'bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300',
+                          };
+                          return (
+                            <Link
+                              key={alert.id}
+                              href={alert.href || '/dashboard'}
+                              onClick={() => setShowNotifications(false)}
+                              className="block p-3.5 hover:bg-slate-50 dark:hover:bg-slate-800/60 transition-colors"
                             >
-                              {formatCalendarDate(notification.date)}
-                            </time>
-                          </div>
-                        ))
+                              <div className="flex items-start gap-2.5">
+                                <span
+                                  className={cn(
+                                    'w-2 h-2 mt-1.5 rounded-full shrink-0',
+                                    SEVERITY_DOT[alert.severity] || 'bg-slate-400'
+                                  )}
+                                />
+                                <div className="flex-1 min-w-0">
+                                  <div className="flex items-center justify-between gap-2 mb-0.5">
+                                    <span
+                                      className={cn(
+                                        'text-[9px] font-bold uppercase px-1.5 py-0.5 rounded',
+                                        cat.className
+                                      )}
+                                    >
+                                      {cat.label}
+                                    </span>
+                                    {alert.date && (
+                                      <time
+                                        className="text-[10px] text-slate-400 dark:text-slate-500"
+                                        dateTime={alert.date}
+                                      >
+                                        {formatCalendarDate(alert.date)}
+                                      </time>
+                                    )}
+                                  </div>
+                                  <p className="text-xs font-bold text-slate-800 dark:text-slate-100 leading-snug">
+                                    {alert.title}
+                                  </p>
+                                  <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5 leading-snug">
+                                    {alert.description}
+                                  </p>
+                                </div>
+                              </div>
+                            </Link>
+                          );
+                        })
                       )}
                     </div>
                   </div>

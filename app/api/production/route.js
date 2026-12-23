@@ -2,7 +2,11 @@ import { NextResponse } from 'next/server';
 import prisma from '@/lib/prisma';
 import { requireAuth } from '@/lib/auth';
 import { productionSchema } from '@/lib/validations';
-import { calculateWeaningDate } from '@/lib/species-config.mjs';
+import {
+  calculateWeaningDate,
+  isAnimalReadyForMating,
+} from '@/lib/species-config.mjs';
+import { toCalendarDateUTC } from '@/lib/dates.mjs';
 import { handleApiError } from '@/lib/api-errors';
 
 const productionInclude = {
@@ -44,10 +48,54 @@ function normalizeOptionalDate(value) {
   return value;
 }
 
-async function validateParents(motherId, fatherId) {
+async function syncMotherMatingFlag(tx, motherId) {
+  const mother = await tx.animal.findUnique({
+    where: { id: motherId },
+    select: {
+      id: true,
+      species: true,
+      breed: true,
+      gender: true,
+      status: true,
+      purpose: true,
+      birthDate: true,
+      currentWeight: true,
+      partosComoMadre: {
+        select: {
+          birthDate: true,
+          bornAlive: true,
+          bornDead: true,
+          avgBirthWeight: true,
+          weaningDate: true,
+        },
+      },
+    },
+  });
+
+  if (!mother) return;
+
+  await tx.animal.update({
+    where: { id: motherId },
+    data: {
+      readyForMating: isAnimalReadyForMating(
+        mother,
+        mother.partosComoMadre || []
+      ),
+    },
+  });
+}
+
+async function validateParents(motherId, fatherId, birthDate, matingDate) {
   const motherAnimal = await prisma.animal.findUnique({
     where: { id: motherId },
-    select: { id: true, name: true, species: true, gender: true, status: true },
+    select: {
+      id: true,
+      name: true,
+      species: true,
+      gender: true,
+      status: true,
+      birthDate: true,
+    },
   });
 
   if (!motherAnimal) {
@@ -71,10 +119,32 @@ async function validateParents(motherId, fatherId) {
     };
   }
 
+  const motherBirth = toCalendarDateUTC(motherAnimal.birthDate);
+  if (birthDate <= motherBirth) {
+    return {
+      error: `La fecha del parto debe ser posterior a la fecha de nacimiento de la madre (${motherAnimal.name}).`,
+      status: 400,
+    };
+  }
+
+  if (matingDate && matingDate < motherBirth) {
+    return {
+      error: `La fecha de empadre no puede ser anterior al nacimiento de la madre (${motherAnimal.name}).`,
+      status: 400,
+    };
+  }
+
   if (fatherId) {
     const fatherAnimal = await prisma.animal.findUnique({
       where: { id: fatherId },
-      select: { id: true, name: true, species: true, gender: true, status: true },
+      select: {
+        id: true,
+        name: true,
+        species: true,
+        gender: true,
+        status: true,
+        birthDate: true,
+      },
     });
 
     if (!fatherAnimal) {
@@ -101,6 +171,13 @@ async function validateParents(motherId, fatherId) {
     if (fatherAnimal.species !== motherAnimal.species) {
       return {
         error: `El padre (${fatherAnimal.species}) y la madre (${motherAnimal.species}) deben ser de la misma especie.`,
+        status: 400,
+      };
+    }
+
+    if (matingDate && matingDate < toCalendarDateUTC(fatherAnimal.birthDate)) {
+      return {
+        error: `La fecha de empadre no puede ser anterior al nacimiento del padre (${fatherAnimal.name}).`,
         status: 400,
       };
     }
@@ -134,12 +211,28 @@ export async function GET() {
   try {
     const logs = await prisma.reproductionLog.findMany({
       include: productionInclude,
-      orderBy: {
-        birthDate: 'desc',
-      },
+      orderBy: [{ birthDate: 'asc' }, { id: 'asc' }],
     });
 
-    return NextResponse.json(logs, { status: 200 });
+    const motherCounts = new Map();
+    const numbered = logs.map((log) => {
+      const nextCount = (motherCounts.get(log.motherId) || 0) + 1;
+      motherCounts.set(log.motherId, nextCount);
+      return {
+        ...log,
+        birthNumber: nextCount,
+      };
+    });
+
+    const totalByMother = motherCounts;
+    const result = numbered
+      .map((log) => ({
+        ...log,
+        motherTotalBirths: totalByMother.get(log.motherId) || log.birthNumber,
+      }))
+      .reverse();
+
+    return NextResponse.json(result, { status: 200 });
   } catch (error) {
     return handleApiError(error, {
       route: 'GET /api/production',
@@ -180,7 +273,9 @@ export async function POST(request) {
 
     const parentValidation = await validateParents(
       parsedMotherId,
-      parsedFatherId
+      parsedFatherId,
+      data.birthDate,
+      matingDate
     );
 
     if (parentValidation.error) {
@@ -190,14 +285,19 @@ export async function POST(request) {
       );
     }
 
-    const newProductionLog = await prisma.reproductionLog.create({
-      data: buildProductionData(
-        data,
-        parsedMotherId,
-        parsedFatherId,
-        parentValidation.motherAnimal.species
-      ),
-      include: productionInclude,
+    const newProductionLog = await prisma.$transaction(async (tx) => {
+      const created = await tx.reproductionLog.create({
+        data: buildProductionData(
+          data,
+          parsedMotherId,
+          parsedFatherId,
+          parentValidation.motherAnimal.species
+        ),
+        include: productionInclude,
+      });
+
+      await syncMotherMatingFlag(tx, parsedMotherId);
+      return created;
     });
 
     return NextResponse.json(
@@ -253,7 +353,9 @@ export async function PUT(request) {
 
     const parentValidation = await validateParents(
       parsedMotherId,
-      parsedFatherId
+      parsedFatherId,
+      data.birthDate,
+      matingDate
     );
 
     if (parentValidation.error) {
@@ -263,15 +365,29 @@ export async function PUT(request) {
       );
     }
 
-    const updatedProductionLog = await prisma.reproductionLog.update({
-      where: { id },
-      data: buildProductionData(
-        data,
-        parsedMotherId,
-        parsedFatherId,
-        parentValidation.motherAnimal.species
-      ),
-      include: productionInclude,
+    const updatedProductionLog = await prisma.$transaction(async (tx) => {
+      const previous = await tx.reproductionLog.findUnique({
+        where: { id },
+        select: { motherId: true },
+      });
+
+      const updated = await tx.reproductionLog.update({
+        where: { id },
+        data: buildProductionData(
+          data,
+          parsedMotherId,
+          parsedFatherId,
+          parentValidation.motherAnimal.species
+        ),
+        include: productionInclude,
+      });
+
+      if (previous?.motherId && previous.motherId !== parsedMotherId) {
+        await syncMotherMatingFlag(tx, previous.motherId);
+      }
+      await syncMotherMatingFlag(tx, parsedMotherId);
+
+      return updated;
     });
 
     return NextResponse.json({
@@ -299,7 +415,18 @@ export async function DELETE(request) {
       return NextResponse.json({ error: 'ID inválido' }, { status: 400 });
     }
 
-    await prisma.reproductionLog.delete({ where: { id } });
+    await prisma.$transaction(async (tx) => {
+      const existing = await tx.reproductionLog.findUnique({
+        where: { id },
+        select: { motherId: true },
+      });
+
+      await tx.reproductionLog.delete({ where: { id } });
+
+      if (existing?.motherId) {
+        await syncMotherMatingFlag(tx, existing.motherId);
+      }
+    });
 
     return NextResponse.json({
       message: 'Registro de producción eliminado.',

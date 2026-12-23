@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import prisma from '@/lib/prisma';
 import { feedingLogSchema } from '@/lib/validations';
 import { requireAuth } from '@/lib/auth';
+import { toCalendarDateUTC } from '@/lib/dates.mjs';
 import { handleApiError } from '@/lib/api-errors';
 
 const animalSelect = {
@@ -53,6 +54,19 @@ export async function POST(req) {
 
     const data = parsed.data;
 
+    const animal = await prisma.animal.findUnique({
+      where: { id: data.animal_id },
+      select: { id: true, birthDate: true },
+    });
+
+    if (!animal) {
+      throw new Error('ANIMAL_NOT_FOUND');
+    }
+
+    if (data.date < toCalendarDateUTC(animal.birthDate)) {
+      throw new Error('DATE_BEFORE_BIRTH');
+    }
+
     const record = await prisma.feedingLog.create({
       data: {
         animal_id: data.animal_id,
@@ -100,6 +114,19 @@ export async function PUT(req) {
     }
 
     const data = parsed.data;
+
+    const animal = await prisma.animal.findUnique({
+      where: { id: data.animal_id },
+      select: { id: true, birthDate: true },
+    });
+
+    if (!animal) {
+      throw new Error('ANIMAL_NOT_FOUND');
+    }
+
+    if (data.date < toCalendarDateUTC(animal.birthDate)) {
+      throw new Error('DATE_BEFORE_BIRTH');
+    }
 
     const record = await prisma.feedingLog.update({
       where: { id },

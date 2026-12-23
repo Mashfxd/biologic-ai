@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import prisma from '@/lib/prisma';
 import { healthLogSchema } from '@/lib/validations';
 import { requireAuth } from '@/lib/auth';
+import { toCalendarDateUTC } from '@/lib/dates.mjs';
 import { handleApiError } from '@/lib/api-errors';
 
 const animalSelect = {
@@ -59,7 +60,7 @@ export async function POST(req) {
     const record = await prisma.$transaction(async (tx) => {
       const animal = await tx.animal.findUnique({
         where: { id: data.animal_id },
-        select: { id: true, status: true },
+        select: { id: true, status: true, birthDate: true },
       });
 
       if (!animal) {
@@ -70,9 +71,13 @@ export async function POST(req) {
         throw new Error('ANIMAL_NOT_ACTIVE');
       }
 
+      if (data.date < toCalendarDateUTC(animal.birthDate)) {
+        throw new Error('DATE_BEFORE_BIRTH');
+      }
+
       await tx.animal.update({
         where: { id: data.animal_id },
-        data: { status: 'SICK' },
+        data: { status: 'SICK', readyForMating: false },
       });
 
       return tx.healthLog.create({
@@ -126,7 +131,7 @@ export async function PUT(req) {
     const record = await prisma.$transaction(async (tx) => {
       const animal = await tx.animal.findUnique({
         where: { id: data.animal_id },
-        select: { id: true, status: true },
+        select: { id: true, status: true, birthDate: true },
       });
 
       if (!animal) {
@@ -135,6 +140,10 @@ export async function PUT(req) {
 
       if (animal.status === 'SOLD' || animal.status === 'DECEASED') {
         throw new Error('ANIMAL_NOT_ACTIVE');
+      }
+
+      if (data.date < toCalendarDateUTC(animal.birthDate)) {
+        throw new Error('DATE_BEFORE_BIRTH');
       }
 
       // Do NOT force status = 'SICK' on historical log edits; a recovered animal

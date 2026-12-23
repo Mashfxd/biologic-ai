@@ -1,5 +1,6 @@
 "use client";
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
+import Link from 'next/link';
 
 import WelcomeModal from '@/components/layout/WelcomeModal';
 import Card from '@/components/ui/Card';
@@ -13,8 +14,30 @@ import {
   Cpu,
   Loader2,
   AlertCircle,
+  Sparkles,
+  Heart,
+  Clock,
 } from 'lucide-react';
+import { cn } from '@/lib/utils';
 import { formatCalendarDate } from '@/lib/dates.mjs';
+import { DATA_CHANGED_EVENT } from '@/lib/realtime-events';
+
+const ALERT_STYLE_BY_SEVERITY = {
+  CRITICAL:
+    'bg-rose-50 dark:bg-rose-900/15 border-rose-200 dark:border-rose-900/40 text-rose-800 dark:text-rose-200',
+  WARNING:
+    'bg-amber-50 dark:bg-amber-900/15 border-amber-200 dark:border-amber-900/40 text-amber-800 dark:text-amber-200',
+  POSITIVE:
+    'bg-emerald-50 dark:bg-emerald-900/15 border-emerald-200 dark:border-emerald-900/40 text-emerald-800 dark:text-emerald-200',
+  INFO: 'bg-pink-50 dark:bg-pink-900/15 border-pink-200 dark:border-pink-900/40 text-pink-800 dark:text-pink-200',
+};
+
+const ALERT_DOT_BY_SEVERITY = {
+  CRITICAL: 'bg-rose-500 animate-pulse',
+  WARNING: 'bg-amber-500',
+  POSITIVE: 'bg-emerald-500',
+  INFO: 'bg-pink-500',
+};
 
 export default function DashboardPage() {
   const [metrics, setMetrics] = useState(null);
@@ -25,25 +48,25 @@ export default function DashboardPage() {
   const [isLoading, setIsLoading] = useState(true);
   const [isAnalyzing, setIsAnalyzing] = useState(false);
 
-  const fetchMetrics = async () => {
-    setIsLoading(true);
+  const fetchMetrics = useCallback(async ({ silent = false } = {}) => {
+    if (!silent) setIsLoading(true);
 
     try {
-      const res = await fetch('/api/metrics');
+      const res = await fetch('/api/metrics', { cache: 'no-store' });
 
       if (res.ok) {
         const data = await res.json();
         setMetrics(data);
-      } else {
+      } else if (!silent) {
         setMetrics(null);
       }
     } catch (error) {
       console.error('Error cargando dashboard:', error);
-      setMetrics(null);
+      if (!silent) setMetrics(null);
     } finally {
-      setIsLoading(false);
+      if (!silent) setIsLoading(false);
     }
-  };
+  }, []);
 
   useEffect(() => {
     fetchMetrics();
@@ -56,7 +79,14 @@ export default function DashboardPage() {
         localStorage.removeItem('biologic_user');
       }
     }
-  }, []);
+
+    const handleDataChanged = () => fetchMetrics({ silent: true });
+    window.addEventListener(DATA_CHANGED_EVENT, handleDataChanged);
+
+    return () => {
+      window.removeEventListener(DATA_CHANGED_EVENT, handleDataChanged);
+    };
+  }, [fetchMetrics]);
 
   const handleAiAnalysis = async () => {
     if (!metrics || isAnalyzing) return;
@@ -110,7 +140,7 @@ export default function DashboardPage() {
         </p>
         <button
           type="button"
-          onClick={fetchMetrics}
+          onClick={() => fetchMetrics()}
           className="mt-4 px-4 py-2 rounded-lg bg-emerald-600 text-white text-sm font-bold hover:bg-emerald-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500"
         >
           Reintentar
@@ -127,6 +157,10 @@ export default function DashboardPage() {
     0
   );
 
+  const systemAlerts = metrics.alertasSistema?.alerts || [];
+  const alertSummary = metrics.alertasSistema?.summary || {};
+  const totalSystemAlerts = metrics.alertasSistema?.counts?.total || 0;
+
   return (
     <div className="grid gap-4 md:gap-6 animate-in fade-in duration-500">
       <WelcomeModal
@@ -134,7 +168,7 @@ export default function DashboardPage() {
         stats={{
           totalAnimals: metrics.poblacionActiva,
           sickAnimals: metrics.animalesEnfermos,
-          alerts: metrics.alertasRecientes.length,
+          alerts: totalSystemAlerts,
         }}
       />
 
@@ -174,6 +208,71 @@ export default function DashboardPage() {
         />
       </div>
 
+      {/* Resumen operativo en tiempo real de empadre, selección y saca */}
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 md:gap-4">
+        <Link
+          href="/animals"
+          className="p-4 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 hover:border-pink-300 dark:hover:border-pink-700 transition-colors flex items-center justify-between gap-3"
+        >
+          <div>
+            <p className="text-[10px] font-bold uppercase text-slate-500 dark:text-slate-400">
+              Aptos Buen Empadre
+            </p>
+            <p className="text-xl font-black text-pink-600 dark:text-pink-400">
+              {alertSummary.matingReadyCount ?? 0}
+            </p>
+          </div>
+          <Heart size={20} className="text-pink-500 shrink-0" />
+        </Link>
+
+        <Link
+          href="/production"
+          className="p-4 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 hover:border-emerald-300 dark:hover:border-emerald-700 transition-colors flex items-center justify-between gap-3"
+        >
+          <div>
+            <p className="text-[10px] font-bold uppercase text-slate-500 dark:text-slate-400">
+              Madres Destacadas
+            </p>
+            <p className="text-xl font-black text-emerald-600 dark:text-emerald-400">
+              {alertSummary.eliteMothersCount ?? 0}
+            </p>
+          </div>
+          <Sparkles size={20} className="text-emerald-500 shrink-0" />
+        </Link>
+
+        <Link
+          href="/animals"
+          className="p-4 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 hover:border-amber-300 dark:hover:border-amber-700 transition-colors flex items-center justify-between gap-3"
+        >
+          <div>
+            <p className="text-[10px] font-bold uppercase text-slate-500 dark:text-slate-400">
+              Evaluar Saca / Ciclo
+            </p>
+            <p className="text-xl font-black text-amber-600 dark:text-amber-400">
+              {(alertSummary.cycleCompleteCullCount ?? 0) +
+                (alertSummary.earlyCullCandidatesCount ?? 0) +
+                (alertSummary.approachingEndCycleCount ?? 0)}
+            </p>
+          </div>
+          <AlertCircle size={20} className="text-amber-500 shrink-0" />
+        </Link>
+
+        <Link
+          href="/production"
+          className="p-4 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 hover:border-orange-300 dark:hover:border-orange-700 transition-colors flex items-center justify-between gap-3"
+        >
+          <div>
+            <p className="text-[10px] font-bold uppercase text-slate-500 dark:text-slate-400">
+              Destetes Pendientes
+            </p>
+            <p className="text-xl font-black text-orange-600 dark:text-orange-400">
+              {alertSummary.pendingWeaningsCount ?? 0}
+            </p>
+          </div>
+          <Clock size={20} className="text-orange-500 shrink-0" />
+        </Link>
+      </div>
+
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 md:gap-6">
         <Card className="lg:col-span-8 flex flex-col p-4 md:p-6">
           <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between mb-6 gap-2">
@@ -196,10 +295,10 @@ export default function DashboardPage() {
             <div className="flex-1 min-h-[240px] flex flex-col justify-end">
               <div className="h-[200px] flex items-end justify-around gap-3 border-b border-slate-100 dark:border-slate-800 px-2 pb-1">
                 {growthSeries.map((point) => {
-                  const pct =
+                  const barPx =
                     maxAvgWeight > 0
-                      ? Math.max(8, Math.round((point.avgWeight / maxAvgWeight) * 100))
-                      : 8;
+                      ? Math.max(16, Math.round((point.avgWeight / maxAvgWeight) * 165))
+                      : 16;
 
                   return (
                     <div
@@ -210,7 +309,7 @@ export default function DashboardPage() {
                         {point.avgWeight}g
                       </span>
                       <div
-                        style={{ height: `${pct}%` }}
+                        style={{ height: `${barPx}px` }}
                         title={`${point.label}: ${point.avgWeight} g (${point.samples} pesajes)`}
                         className="w-full rounded-t-md bg-emerald-500/90 dark:bg-emerald-500/80 group-hover:bg-emerald-600 dark:group-hover:bg-emerald-400 transition-all"
                       />
@@ -299,31 +398,50 @@ export default function DashboardPage() {
           </div>
 
           <Card className="p-4 md:p-6">
-            <h4 className="text-xs font-bold text-slate-800 dark:text-white uppercase tracking-widest mb-4">
-              Alertas de Salud
-            </h4>
-            <div className="space-y-3">
-              {metrics.alertasRecientes.length > 0 ? (
-                metrics.alertasRecientes.map((alerta) => (
-                  <div
+            <div className="flex items-center justify-between mb-4">
+              <h4 className="text-xs font-bold text-slate-800 dark:text-white uppercase tracking-widest">
+                Alertas en Tiempo Real
+              </h4>
+              <span className="text-[10px] font-bold text-emerald-600 dark:text-emerald-400">
+                {totalSystemAlerts} activas
+              </span>
+            </div>
+            <div className="space-y-2.5 max-h-[300px] overflow-y-auto pr-1">
+              {systemAlerts.length > 0 ? (
+                systemAlerts.slice(0, 8).map((alerta) => (
+                  <Link
                     key={alerta.id}
-                    className="flex items-start gap-3 p-3 bg-red-50 dark:bg-red-900/10 rounded-lg border border-red-100 dark:border-red-900/30 transition-colors"
+                    href={alerta.href || '/dashboard'}
+                    className={cn(
+                      'flex items-start gap-3 p-3 rounded-lg border transition-opacity hover:opacity-90',
+                      ALERT_STYLE_BY_SEVERITY[alerta.severity] ||
+                        ALERT_STYLE_BY_SEVERITY.INFO
+                    )}
                   >
-                    <div className="w-2 h-2 mt-1.5 bg-red-500 rounded-full animate-pulse flex-shrink-0" />
-                    <div>
-                      <p className="text-[11px] font-bold text-slate-800 dark:text-red-200 uppercase">
-                        {alerta.diagnostic}
+                    <div
+                      className={cn(
+                        'w-2 h-2 mt-1.5 rounded-full shrink-0',
+                        ALERT_DOT_BY_SEVERITY[alerta.severity] || 'bg-slate-400'
+                      )}
+                    />
+                    <div className="min-w-0">
+                      <p className="text-[11px] font-bold leading-snug">
+                        {alerta.title}
                       </p>
-                      <p className="text-[10px] text-slate-600 dark:text-red-300/80 font-medium mt-0.5">
-                        Animal: {alerta.animal?.name || 'Desconocido'} -{' '}
-                        {formatCalendarDate(alerta.date)}
+                      <p className="text-[10px] opacity-85 font-medium mt-0.5 leading-snug">
+                        {alerta.description}
                       </p>
+                      {alerta.date && (
+                        <p className="text-[9px] opacity-70 mt-1">
+                          {formatCalendarDate(alerta.date)}
+                        </p>
+                      )}
                     </div>
-                  </div>
+                  </Link>
                 ))
               ) : (
                 <div className="p-4 text-center rounded-lg border border-emerald-100 dark:border-emerald-900/30 bg-emerald-50 dark:bg-emerald-900/10 text-emerald-600 dark:text-emerald-400 text-xs font-bold">
-                  No hay alertas médicas recientes.
+                  Sin alertas críticas ni pendientes en la granja.
                 </div>
               )}
             </div>
